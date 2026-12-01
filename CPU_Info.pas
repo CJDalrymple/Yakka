@@ -30,6 +30,7 @@ function PopCnt_Supported : boolean;
 function BMI2_Supported : boolean;
 function SSE_Supported : boolean;
 function SSE2_Supported : boolean;
+function FMA_Supported : boolean;
 function AVX_Supported : boolean;
 function AVX2_Supported : boolean;
 function AVX512f_Supported : boolean;
@@ -132,13 +133,30 @@ function AVX_Supported : boolean;
 function AVX2_Supported : boolean;
   asm
   PUSH RBX
+
+  MOV EAX, $1
+  CPUID
+  BT  ECX, 27                 //  OSXSAVE - is XGETBV available?
+  JNC @no
+
+  XOR ECX, ECX
+  XGETBV                      //  EDX:EAX = XCR0
+  AND EAX, $06                //  bits 1,2 (SSE, YMM state)
+  CMP EAX, $06
+  JNE @no
+
   MOV EAX, $7
   XOR ECX, ECX
   CPUID
-  SHR EBX, 5       // bit 5 of EBX
+  SHR EBX, 5                  //  AVX2, EBX bit 5
   AND RBX, $1
   MOV RAX, RBX
+  JMP @done
 
+  @no:
+  XOR RAX, RAX
+
+  @done:
   POP RBX
   end;
 
@@ -146,13 +164,30 @@ function AVX2_Supported : boolean;
 function AVX512f_Supported : boolean;
   asm
   PUSH RBX
+
+  MOV EAX, $1
+  CPUID
+  BT  ECX, 27                 //  OSXSAVE - is XGETBV available?
+  JNC @no
+
+  XOR ECX, ECX
+  XGETBV                      //  EDX:EAX = XCR0
+  AND EAX, $E6                //  bits 1,2 (SSE,YMM) + 5,6,7 (opmask, ZMM hi256, ZMM 16-31)
+  CMP EAX, $E6
+  JNE @no
+
   MOV EAX, $7
   XOR ECX, ECX
   CPUID
-  SHR EBX, 16      // bit 16 of EBX
+  SHR EBX, 16                 //  AVX512F, EBX bit 16
   AND RBX, $1
   MOV RAX, RBX
+  JMP @done
 
+  @no:
+  XOR RAX, RAX
+
+  @done:
   POP RBX
   end;
 
@@ -160,13 +195,30 @@ function AVX512f_Supported : boolean;
 function AVX512fp16_Supported : boolean;
   asm
   PUSH RBX
+
+  MOV EAX, $1
+  CPUID
+  BT  ECX, 27                 //  OSXSAVE
+  JNC @no
+
+  XOR ECX, ECX
+  XGETBV                      //  EDX:EAX = XCR0
+  AND EAX, $E6                //  same state AVX512F needs - FP16 is an AVX-512 extension
+  CMP EAX, $E6
+  JNE @no
+
   MOV EAX, $7
   XOR ECX, ECX
   CPUID
-  SHR EDX, 23      // bit 23 of EDX
+  SHR EDX, 23                 //  AVX512-FP16, EDX bit 23
   AND RDX, $1
-  MOV RAX, RBX
+  MOV RAX, RDX
+  JMP @done
 
+  @no:
+  XOR RAX, RAX
+
+  @done:
   POP RBX
   end;
 
@@ -183,23 +235,17 @@ function Detect_x86_64_level : integer;
 
   mov     r11d, 1
 
-  // -------------------------------------------------
   //  CPUID leaf 1: basic features
-  // -------------------------------------------------
 
   mov     eax, 1
   cpuid               // EAX, EBX, ECX, EDX updated
   mov     r8d, ecx    // save ECX(1)
   mov     r9d, edx    // save EDX(1)
 
-
-  // ------------- check x86-64-v2  -------------------------
-  //
+  // x86-64-v2
   // need: SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CX16, LAHF_LM
-  // --------------------------------------------------------
 
-
-  bt      r8d, 0                // SSE3 (ECX bit 0)
+  bt      r8d, 0               // SSE3 (ECX bit 0)
   jnc     @finish
 
   bt      r8d, 9               // SSSE3 (ECX bit 9)
@@ -230,14 +276,8 @@ function Detect_x86_64_level : integer;
 
   mov     r11d, 2              // all v2 features present
 
-
-  // --------------- check x86-64-v3----------------------
-  //
+  // x86-64-v3
   // need: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE
-  // -----------------------------------------------------
-
-  // we still have r8d = ECX(1), r9d = EDX(1) from leaf 1
-  // but we overwrote ECX with 0x80000001 above, so reload leaf 1
 
   mov     eax, 1
   cpuid
@@ -291,15 +331,14 @@ function Detect_x86_64_level : integer;
 
   mov     r11d, 3              // all v3 features present
 
-
-  // ----------------  check x86-64-v4----------------------
-  //
+  // x86-64-v4
   // need: AVX512F, AVX512DQ, AVX512BW, AVX512VL, AVX512CD
-  // -------------------------------------------------------
 
-  // from CPUID.(EAX=7, ECX=0)
-  // we already have EBX, EDX from leaf 7 above
-  // EBX in r10d, EDX in edx
+  xor     ecx, ecx
+  xgetbv                       // XCR0 (OSXSAVE already confirmed above)
+  and     eax, $E6
+  cmp     eax, $E6
+  jne     @finish              // OS does not save opmask/ZMM state: stay at v3
 
   bt      r10d, 16             // AVX512F (EBX bit 16)
   jnc     @finish              // stay at v3
@@ -313,7 +352,7 @@ function Detect_x86_64_level : integer;
   bt      r10d, 31             // AVX512VL (EBX bit 31)
   jnc     @finish
 
-  bt      edx, 28              // AVX512CD (EDX bit 28)
+  bt      r10d, 28             // AVX512CD (EBX bit 28)
   jnc     @finish
 
   mov     r11d, 4              // all v4 features present

@@ -262,7 +262,6 @@ type
   function BishopAttack_asm(Cell : integer) : UInt64;
   function QueenAttack(Cell : integer) : UInt64;         inline;
   function KnightAttack(Cell : integer) : UInt64;        inline;
-  function PawnAttack(Cell : integer) : UInt64;          inline;
   function KingAttack(Cell : integer) : UInt64;          inline;
 
   function KingInCheck(Player : integer; var CheckCaptureMask, CheckBlockMask : UInt64) : boolean;    overload;
@@ -307,11 +306,11 @@ type
 function BoardFromFEN(const FEN : string; var Board : TBoard) : boolean;
 procedure BoardToFen(var FEN : AnsiString; const Board : TBoard);
 
-function MovesToStr(moves : TMoveArray) : string;
-function MoveToStr(Move : UInt64) : string;
-function PVToStr(PV : TMoveArray) : string;        overload;
-function PVToStr(PV : TPVArray) : string;          overload;
-function PVToStr(PV : TPVArray; maxdepth : integer) : string;          overload;
+function MovesToStr(moves : TMoveArray) : AnsiString;
+function MoveToStr(Move : UInt64) : AnsiString;
+function PVToStr(PV : TMoveArray) : AnsiString;        overload;
+function PVToStr(PV : TPVArray) : AnsiString;          overload;
+function PVToStr(PV : TPVArray; maxdepth : integer) : AnsiString;          overload;
 
 function CopyBoard(const Board : TBoard) : TBoard;
 function CopyBoard_asm(const Board : TBoard) : TBoard;
@@ -464,13 +463,13 @@ function TMoveHelper.ToStr : AnsiString;
   FileNo := Source mod 8;
   Rank := 7 - (Source div 8);
 
-  result := Char(FileNo + Ord(Char('a'))) + IntToSTr(Rank + 1);
+  result := AnsiChar(FileNo + Ord('a')) + AnsiChar(Ord('1') + Rank);
 
   Dest :=  (Self shr 6) and $3F;
   FileNo := Dest mod 8;
   Rank := 7 - (Dest div 8);
 
-  result :=   result + Char(FileNo + Ord(Char('a'))) + IntToSTr(Rank + 1);
+  result :=   result + AnsiChar(FileNo + Ord('a')) + AnsiChar(Ord('1') + Rank);
 
   PromotionPiece := Self.PromotionPiece;
     case PromotionPiece of
@@ -484,7 +483,7 @@ function TMoveHelper.ToStr : AnsiString;
 
 function TMoveHelper.View : TMoveView;
   begin
-  result.movstr := Self.ToStr;
+  result.movstr := string(Self.ToStr);
   result.piece := PieceNames[Self.Piece];
   result.capturedPiece := PieceNames[Self.CapturedPiece];
   result.PromotionPiece := PieceNames[Self.PromotionPiece];
@@ -532,7 +531,6 @@ function RemoveFromList(var MoveArray : TMoveArray) : TMove;
   begin
   result := 0;
   MoveCount := MoveArray[0] and $FF;
-
   if MoveCount > 0 then
     begin
     result := MoveArray[MoveCount];
@@ -544,7 +542,7 @@ function RemoveFromList(var MoveArray : TMoveArray) : TMove;
 
 procedure TBoard.CalcGameStage;
   begin
-  GameStage := min(64, BitCount(Queens)*10 + BitCount(Rooks)*5 + BitCount(Bishops)*3 + BitCount(Knights)*3);
+  GameStage := BitCount(Queens)*10 + BitCount(Rooks)*5 + BitCount(Bishops)*3 + BitCount(Knights)*3;
   end;
 
 
@@ -1013,6 +1011,17 @@ function TBoard.GetCapturePromotionCheckingMoves(Player : integer; var moves : T
       Moves[result] := UInt64(SourceCell) or (UInt64(DestCell) shl 6) or (UInt64(King) shl 12) or (UInt64(GetPiece_asm(DestCell)) shl 16);
       inc(result);
       end;
+
+    if DiscoveredCheckPegs and (UInt64($1) shl SourceCell) <> 0 then
+      begin
+      QuietMoves := QuietMoves and not (RookMask[OpponentKingCell] or BishopMask[OpponentKingCell]);
+      while QuietMoves <> 0 do
+        begin
+        DestCell := PopLowBit(QuietMoves);
+        Moves[result] := UInt64(SourceCell) or (UInt64(DestCell) shl 6) or (UInt64(King) shl 12);
+        inc(result);
+        end;
+      end;
     end;
 
   SourcePegs := Pawns and PlayerPegs;
@@ -1090,7 +1099,13 @@ function TBoard.GetCapturePromotionCheckingMoves(Player : integer; var moves : T
       ClearBit(QuietMoves, DestCell);
       end;
 
-    QuietMoves := PawnAttack(OpponentKingCell) and QuietMoves;
+    if (DiscoveredCheckPegs and (UInt64($1) shl sourceCell) = 0) or ((sourceCell and 7) = (OpponentKingCell and 7)) then
+      begin
+      if Player = White then
+        QuietMoves := QuietMoves and BlackPawnCaptures[OpponentKingCell]
+       else
+        QuietMoves := QuietMoves and WhitePawnCaptures[OpponentKingCell];
+      end;
 
     while QuietMoves <> 0 do
       begin
@@ -1408,7 +1423,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
     SourcePegs, PlayerPegs, CaptureMoves, DefendCheckMask, BlockCheckMask : UInt64;
     sourceCell, CapturedPiece : integer;
     InCheckFlag : boolean;
-    TargetPeg, PinnedPieces  : UInt64;
+    TargetPeg, PinnedPieces, PromotingPawns  : UInt64;
 
   procedure Housekeeping;
     begin
@@ -1429,7 +1444,14 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
   // King capture (SEE only): the king can take on TargetCell only if it is adjacent to an
   // enemy piece there and TargetCell is not defended once the king is lifted off its square.
 
-  if (KingMask[TargetCell] and Kings and PlayerPegs) <> 0 then
+  PromotingPawns := 0;                                  // a pawn that captures here and promotes gains more
+  if (TargetCell < 8) or (TargetCell > 55) then         // than the king can, so the king must not go first
+    if ToPlay = White then
+      PromotingPawns := Pawns and PlayerPegs and BlackPawnCaptures[TargetCell]
+     else
+      PromotingPawns := Pawns and PlayerPegs and WhitePawnCaptures[TargetCell];
+
+  if ((KingMask[TargetCell] and Kings and PlayerPegs) <> 0) and (PromotingPawns = 0) then
     begin
     TargetPeg := UInt64($1) shl TargetCell;
 
@@ -1463,7 +1485,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
    else
     SourcePegs := Pawns and PlayerPegs and WhitePawnCaptures[TargetCell];
 
-  if SourcePegs <> 0 then
+  while SourcePegs <> 0 do
     begin
     Housekeeping;
 
@@ -1491,7 +1513,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
 
 
   SourcePegs := Knights and PlayerPegs and KnightMask[TargetCell];
-  if SourcePegs <> 0 then
+  while SourcePegs <> 0 do
     begin
     Housekeeping;
 
@@ -1510,7 +1532,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
     end;
 
   SourcePegs := Bishops and PlayerPegs and BishopAttack_asm(TargetCell);
-  if SourcePegs <> 0 then
+  while SourcePegs <> 0 do
     begin
     Housekeeping;
 
@@ -1531,7 +1553,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
     end;
 
   SourcePegs := Rooks and PlayerPegs and RookAttack_asm(TargetCell);
-  if SourcePegs <> 0 then
+  while SourcePegs <> 0 do
     begin
     Housekeeping;
 
@@ -1552,7 +1574,7 @@ function TBoard.GetCaptureMove(TargetCell : integer) : TMove;
     end;
 
   SourcePegs := Queens and PlayerPegs and (BishopAttack_asm(TargetCell) or RookAttack_asm(TargetCell));
-  if SourcePegs <> 0 then
+  while SourcePegs <> 0 do
     begin
     Housekeeping;
 
@@ -1915,7 +1937,9 @@ function TBoard.MakeMove(var Move : UInt64) : boolean;
 
   Hash := Hash xor CastleHash[CastleFlags];      // remove old CastleFlags from Hash
 
-  inc(HalfCount);
+  if HalfCount < 255 then       // the move keeps HalfCount in 8 bits for UndoMove
+    inc(HalfCount);
+
   EnPassant := 0;
 
     case Piece of
@@ -2130,7 +2154,8 @@ function TBoard.MakeMoveNoHash(var Move : UInt64) : boolean;
    else
     Move := Move or (CastleFlags shl 24) or (UInt64(HalfCount) shl 36);
 
-  inc(HalfCount);
+  if HalfCount < 255 then      // the move keeps HalfCount in 8 bits for UndoMove
+    inc(HalfCount);
   EnPassant := 0;
 
     case Piece of
@@ -2889,29 +2914,45 @@ function TBoard.IsMoveValid(Move : TMove) : boolean;
 
 function TBoard.IsMoveLegal(Move : TMove) : boolean;
   var
-    Flag : boolean;
+    Flag, epCapture : boolean;
 
   begin
+  result := true;
+
   if GetColor(Move.Source) <> ToPlay then
     exit(false);
 
   if GetPiece_asm(Move.Source) <> Move.Piece then
     exit(false);
 
-  if GetPiece_asm(Move.Dest) <> Move.CapturedPiece then
-    exit(false);
+  epCapture := false;           // check for enpassant capture
+  if (EnPassant and (UInt64($1) shl Move.Dest)) <> 0 then
+    if (Move.piece = pawn) and (Move.CapturedPiece = pawn) then
+      epCapture := true;
 
-  if (Move.CapturedPiece <> 0) and (GetColor(Move.Dest) <> (1-ToPLay)) then
-    exit(false);
+  if epCapture = true then
+    begin
+    if GetPiece_asm(Move.Dest) <> 0 then
+      exit(false);
+    end;
+
+  if epCapture = false then
+    begin
+    if GetPiece_asm(Move.Dest) <> Move.CapturedPiece then
+      exit(false);
+
+    if (Move.CapturedPiece <> 0) and (GetColor(Move.Dest) <> (1-ToPLay)) then
+      exit(false);
+    end;
 
   makeMoveNoHash(Move);
   flag := KingInCheck(1-ToPlay);
+
+  flag := flag or AdjacentKings;
   UndoMoveNoHash(Move);
 
   if flag = true then
     exit(false);
-
-  result := true;
   end;
 
 
@@ -2941,18 +2982,15 @@ function TBoard.OnlyPawns : boolean;
 
 function TBoard.InsufficientMaterial : boolean;
   begin
-  if bitcount(pawns or rooks) > 0 then       // win is posible
+  if (pawns or rooks or queens) <> 0 then       // win is posible
     exit(false);
 
   // both sides have at most one minor : forced win is not possible
-
   if (bitcount(whitepegs) < 3) and (bitcount(blackpegs) < 3) then
     exit(true);
 
-  // no bishops and each side has at most two knights : forced win is not possible
-  // covers K + N + N vs K + N  & K + N + N vs K + N + N
-
-  if (bitcount(bishops) = 0) and (bitcount(whitepegs and knights) < 3) and (bitcount(blackpegs and knights) < 3) then
+  // two knights against a bare king cannot force mate
+  if (bitcount(bishops) = 0) and ((bitcount(whitepegs) = 1) or (bitcount(blackpegs) = 1)) and (bitcount(knights) <= 2) then
     exit(true);
 
   result := false;
@@ -3223,12 +3261,6 @@ function TBoard.KnightAttack(Cell : integer): UInt64;
 function TBoard.KingAttack(Cell : integer) : UInt64;
   begin
   Result := KingMask[Cell];
-  end;
-
-
-function TBoard.PawnAttack(Cell : integer) : UInt64;
-  begin
-  result := (WhitePawnCaptures[Cell] and BlackPegs) or (BlackPawnCaptures[Cell] and WhitePegs);
   end;
 
 
@@ -3698,7 +3730,6 @@ procedure TBoard.FillHashTables;
 
     TBoard.CastleHash[i] := CastleRights[rights];
     end;
-
 
   for i := 0 to 63 do
     TBoard.epHash[i] := PRNG.Rand64;
@@ -4278,11 +4309,16 @@ function BoardFromFEN(const FEN : string; var Board : TBoard) : boolean;
     inc(cursor);
     c := Char(Fen[cursor]);
 
-    if c = '3' then
-      SetBit(tempBoard.EnPassant, 40 + FileNo);
+    if (FileNo >= 0) and (FileNo <= 7) then
+      begin
+      if (c = '3') and (tempBoard.ToPlay = Black) and GetBit(tempBoard.Pawns and tempBoard.WhitePegs, 32 + FileNo) and
+         ((tempBoard.WhitePawnCaptures[40 + FileNo] and tempBoard.Pawns and tempBoard.BlackPegs) <> 0) then
+        SetBit(tempBoard.EnPassant, 40 + FileNo);
 
-    if c = '6' then
-      SetBit(tempBoard.EnPassant, 16 + FileNo);
+      if (c = '6') and (tempBoard.ToPlay = White) and GetBit(tempBoard.Pawns and tempBoard.BlackPegs, 24 + FileNo) and
+         ((tempBoard.BlackPawnCaptures[16 + FileNo] and tempBoard.Pawns and tempBoard.WhitePegs) <> 0) then
+        SetBit(tempBoard.EnPassant, 16 + FileNo);
+      end;
     end;
 
   inc(cursor, 2);
@@ -4336,6 +4372,12 @@ function BoardFromFEN(const FEN : string; var Board : TBoard) : boolean;
 
   Last:
 
+  // a castling right needs its king and rook on their home squares; drop any castling right the position can't support
+  tempBoard.MovedPieces := tempBoard.MovedPieces or (UInt64($9100000000000091) and not
+     ((tempBoard.WhitePegs and ((tempBoard.Kings and UInt64($1000000000000000)) or
+     (tempBoard.Rooks and UInt64($8100000000000000)))) or
+     (tempBoard.BlackPegs and ((tempBoard.Kings and $10) or (tempBoard.Rooks and $81)))));
+
   // sanity check
 
   if (BitCount(tempBoard.Kings and tempBoard.WhitePegs) <> 1) or (BitCount(tempBoard.Kings and tempBoard.BlackPegs) <> 1) then
@@ -4361,7 +4403,7 @@ procedure BoardToFen(var FEN : AnsiString; const Board : TBoard);
   var
     cell, RankNo, FileNo : integer;
     piece, color, blank, t : integer;
-    tempstr : string;
+    tempstr : AnsiString;
 
   begin
   FEN := '';
@@ -4402,14 +4444,14 @@ procedure BoardToFen(var FEN : AnsiString; const Board : TBoard);
 
     if (t > 0) and (blank > 0) then
       begin
-      FEN := FEN + IntToStr(blank) + tempstr;
+      FEN := FEN + AnsiString(IntToStr(blank)) + tempstr;
       blank := 0;
       end;
 
     if FileNo = 8 then
       begin
       if Blank <> 0 then
-        FEN := FEN + IntToStr(blank);
+        FEN := FEN + AnsiString(IntToStr(blank));
       Blank := 0;
       if RankNo <> 7 then
         FEN := FEN + '/';
@@ -4447,22 +4489,22 @@ procedure BoardToFen(var FEN : AnsiString; const Board : TBoard);
     cell := GetLowBit(Board.EnPassant);
     RankNo := 7 - (cell shr 3);
     FileNo := cell and $7;
-    FEN := FEN + ' ' + Char( Ord('a') + FileNo) + Char( Ord('1') + RankNo);
+    FEN := FEN + ' ' + AnsiChar(Ord('a') + FileNo) + AnsiChar(Ord('1') + RankNo);
     end
    else
     FEN := FEN + ' -' ;
 
   // HalfCount
 
-  FEN := FEN + ' ' + IntToStr(Board.HalfCount);
+  FEN := FEN + ' ' + AnsiString(IntToStr(Board.HalfCount));
 
   // TurnNumber
 
-  FEN := FEN + ' ' + IntToStr(Board.TurnNumber);
+  FEN := FEN + ' ' + AnsiString(IntToStr(Board.TurnNumber));
   end;
 
 
-function MoveToStr(Move : UInt64) : string;
+function MoveToStr(Move : UInt64) : AnsiString;
   var
     source, Dest : integer;
 
@@ -4470,11 +4512,11 @@ function MoveToStr(Move : UInt64) : string;
   Source := Move and $3F;
   Dest :=  (Move shr 6) and $3F;
 
-  result := '(' + IntToStr(Source) + '-' + IntToStr(Dest) + '), ';
+  result := ANsiSTring('(' + IntToStr(Source) + '-' + IntToStr(Dest) + '), ');
   end;
 
 
-function PVToStr(PV : TMoveArray) : string;
+function PVToStr(PV : TMoveArray) : AnsiString;
   var
     i : integer;
 
@@ -4490,7 +4532,7 @@ function PVToStr(PV : TMoveArray) : string;
   end;
 
 
-function PVToStr(PV : TPVArray) : string;    overload;
+function PVToStr(PV : TPVArray) : AnsiString;    overload;
   var
     i : integer;
 
@@ -4506,7 +4548,7 @@ function PVToStr(PV : TPVArray) : string;    overload;
   end;
 
 
-function PVToStr(PV : TPVArray; maxdepth : integer) : string;    overload;
+function PVToStr(PV : TPVArray; maxdepth : integer) : AnsiString;    overload;
   var
     i, limit : integer;
 
@@ -4524,7 +4566,7 @@ function PVToStr(PV : TPVArray; maxdepth : integer) : string;    overload;
   end;
 
 
-function MovesToStr(moves : TMoveArray) : string;
+function MovesToStr(moves : TMoveArray) : AnsiString;
   var
     i : integer;
 
@@ -4540,7 +4582,7 @@ function MovesToStr(moves : TMoveArray) : string;
   end;
 
 
-function PVToStrExt(PV : TMoveArray) : string;
+function PVToStrExt(PV : TMoveArray) : AnsiString;
   var
     i : integer;
 

@@ -126,7 +126,7 @@ function KingRange(Cell : integer; Mask : UInt64) : UInt64;
     until
     temp = Fill;
 
-  result := fill;
+  result := bitcount(Fill);
   end;
 
 
@@ -154,7 +154,7 @@ function IndexFromBoard(const Board : TBoard) : UInt64;
     Cell := PopLowBit(Pegs);
     Piece := Board.GetPiece_asm(Cell);
 
-    result := result + piece;
+    result := result + UInt64(piece);
     end;
 
   Pegs := Board.BlackPegs and not(Board.Kings);
@@ -164,7 +164,7 @@ function IndexFromBoard(const Board : TBoard) : UInt64;
     Cell := PopLowBit(Pegs);
     Piece := Board.GetPiece_asm(Cell);
 
-    result := result + piece + 5;
+    result := result + UInt64(piece + 5);
     end;
   end;
 
@@ -231,7 +231,7 @@ function Evaluate_EasyMate(const Board : TBoard; Eval : integer) : integer;
             36, 25, 16,  9,  9, 16, 25, 36);
 
   var
-    BlackKingCell, WhiteKingCell, bonus : integer;
+    BlackKingCell, WhiteKingCell, bonus, KingSeparation : integer;
     WhiteWinning : boolean;
 
   begin
@@ -239,17 +239,34 @@ function Evaluate_EasyMate(const Board : TBoard; Eval : integer) : integer;
   BlackKingCell :=  GetLowBit(Board.Kings and Board.BlackPegs);
   WhiteKingCell :=  GetLowBit(Board.Kings and Board.WhitePegs);
 
-  WhiteWinning := (bitcount(Board.WhitePegs) > 1);
+  WhiteWinning := (bitcount(Board.WhitePegs) > 1) and (bitcount(Board.BlackPegs and Board.Queens) = 0);
+  KingSeparation := ChebyshevDistance(WhiteKingCell, BlackKingCell);
 
   if WhiteWinning then         // white winning
-    bonus := 8 * (EdgeBonus[BlackKingCell] - ChebyshevDistance(WhiteKingCell, BlackKingCell) * ChebyshevDistance(WhiteKingCell, BlackKingCell))
+    bonus := 8 * (EdgeBonus[BlackKingCell] + 49 - KingSeparation * KingSeparation)
    else
-    bonus := 8 * (EdgeBonus[WhiteKingCell] - ChebyshevDistance(WhiteKingCell, BlackKingCell) * ChebyshevDistance(WhiteKingCell, BlackKingCell));
+    bonus := 8 * (EdgeBonus[WhiteKingCell] + 49 - KingSeparation * KingSeparation);
 
   if ((board.ToPlay = White) and WhiteWinning) or ((board.ToPlay = black) and not WhiteWinning) then
     result := Eval + bonus
    else
     result := Eval - bonus;
+  end;
+
+
+function Evaluate_BishopPair(const Board : TBoard; Eval : integer) : integer;
+
+  //  KBB v k : mate needs bishops on both colours. Two bishops on the same colour (only after an
+  //  underpromotion) cannot mate, so that is a draw.
+
+  const
+    OneColour = UInt64($AA55AA55AA55AA55);        //  the squares of one colour - either colour works
+
+  begin
+  if ((Board.Bishops and OneColour) = 0) or ((Board.Bishops and not OneColour) = 0) then
+    result := Evaluate_Draw(Board, Eval)
+   else
+    result := Evaluate_EasyMate(Board, Eval);
   end;
 
 
@@ -344,13 +361,13 @@ procedure InitializeEndGameLookup;
   index := knight * 11 + knight;
   EndGameLookup[index] := Evaluate_Draw;
 
-  // K v kbb   : Simple Mate by Black
+  // K v kbb
   index := (bishop + 5) * 11 + (bishop + 5);
-  EndGameLookup[index] := Evaluate_EasyMate;
+  EndGameLookup[index] := Evaluate_BishopPair;
 
-  // KBB v k   : Simple Mate by White
+  // KBB v k
   index := bishop * 11 + bishop;
-  EndGameLookup[index] := Evaluate_EasyMate;
+  EndGameLookup[index] := Evaluate_BishopPair;
 
   // KR v kq   : Mate by Black
   index := rook * 11 + (queen + 5);

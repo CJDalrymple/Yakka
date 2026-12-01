@@ -537,8 +537,8 @@ function FromBE32(v: UInt32): UInt32;
 function FromBE16(v: UInt16): UInt16;
   asm
   .NOFRAME
-  movzx ecx, cx      // zero‑extend 16‑bit input
-  rol   cx, 8        // rotate low 16 bits
+  movzx ecx, cx
+  rol   cx, 8
   mov   ax, cx
   end;
 
@@ -680,7 +680,7 @@ procedure Swap_int(var a, b: integer);
 procedure detect_tb(NameStr: AnsiString);
   var
     pcs: TPieceArray;
-    i, j, k, l, m: Integer;
+    i, j: Integer;
     s: PAnsiChar;
     colour: Integer;
     key, key2: UInt64;
@@ -691,7 +691,6 @@ procedure detect_tb(NameStr: AnsiString);
   if not test_tb(NameStr, suffix[WDL]) then
     Exit;
 
-  // zero pcs[]
   for i := 0 to 15 do
     pcs[i] := 0;
 
@@ -885,7 +884,6 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
     WDLCount, DTZCount: integer;
 
     NameStr : Ansistring;
-    len: integer;
     tempList: TStringList;
 
   label
@@ -927,6 +925,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
 
     try
     tempList.Delimiter := ';';
+    tempList.StrictDelimiter := True;
     tempList.DelimitedText := PathString;
     numPaths := tempList.Count;
 
@@ -949,21 +948,21 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
 
   for i := 0 to 4 do
     begin
-    NameStr := 'K' + PieceToAnsiChar[5-i] + 'vK';
+    NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + 'vK';
     detect_tb(NameStr);
     end;
 
   for i := 0 to 4 do
     for j := i to 4 do
       begin
-      NameStr := 'K' + PieceToAnsiChar[5-i] + 'vK' + PieceToAnsiChar[5-j];
+      NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + 'vK' + PieceToAnsiChar[5-j];
       detect_tb(NameStr);
       end;
 
   for i := 0 to 4 do
     for j := i to 4 do
       begin
-      NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK';
+      NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK';
       detect_tb(NameStr);
       end;
 
@@ -971,7 +970,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
     for j := i to 4 do
       for k := 0 to 4 do
         begin
-        NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK' + PieceToAnsiChar[5-k];
+        NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK' + PieceToAnsiChar[5-k];
         detect_tb(NameStr);
         end;
 
@@ -979,7 +978,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
     for j := i to 4 do
       for k := j to 4 do
         begin
-        NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK';
+        NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK';
         detect_tb(NameStr);
         end;
 
@@ -992,7 +991,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
         begin
         for l := (if i = k then j else k) to 4 do
           begin
-          NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK' + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l];
+          NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + 'vK' + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l];
           detect_tb(NameStr);
           end;
         end;
@@ -1002,7 +1001,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
       for k := j to 4 do
         for l := 0 to 4 do
           begin
-          NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK' + PieceToAnsiChar[5-l];
+          NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK' + PieceToAnsiChar[5-l];
           detect_tb(NameStr);
           end;
 
@@ -1011,7 +1010,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
       for k := j to 4 do
         for l := k to 4 do
           begin
-          NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + 'vK';
+          NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + 'vK';
           detect_tb(NameStr);
           end;
 
@@ -1021,7 +1020,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
         for l := k to 4 do
           for m := l to 4 do
             begin
-            NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + PieceToAnsiChar[5-m] + 'vK';
+            NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + PieceToAnsiChar[5-m] + 'vK';
             detect_tb(NameStr);
             end;
 
@@ -1031,7 +1030,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
         for l := k to 4 do
           for m := 0 to 4 do
             begin
-            NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + 'vK' + PieceToAnsiChar[5-m];
+            NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + PieceToAnsiChar[5-l] + 'vK' + PieceToAnsiChar[5-m];
             detect_tb(NameStr);
             end;
 
@@ -1041,7 +1040,7 @@ function TB_init(const pathList: AnsiString) : boolean;  // returns true if TB f
         for l := 0 to 4 do
           for m := l to 4 do
             begin
-            NameStr := 'K' + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK' + PieceToAnsiChar[5-l] + PieceToAnsiChar[5-m];
+            NameStr := AnsiString('K') + PieceToAnsiChar[5-i] + PieceToAnsiChar[5-j] + PieceToAnsiChar[5-k] + 'vK' + PieceToAnsiChar[5-l] + PieceToAnsiChar[5-m];
             detect_tb(NameStr);
             end;
 
@@ -1466,7 +1465,6 @@ function SetupPairs(var ptr: PByte; tb_size: UInt64; var size: TTempArr; flags: 
     i: Integer;
 
     Ptr_1, Ptr_2 : PUInt64;
-    tempPtr : PByte;
 
   begin
   data := ptr;
@@ -1502,12 +1500,12 @@ function SetupPairs(var ptr: PByte; tb_size: UInt64; var size: TTempArr; flags: 
   numSyms := ReadLE16(data + 10 + 2 * h);
 
   // Allocate PairsData + base[] + symLen[]
-  d := AllocMem(SizeOf(TPairsData) + h * SizeOf(UInt64) + numSyms);
+  d := AllocMem(SizeOf(TPairsData) + UInt(h) * SizeOf(UInt64) + numSyms);
 
   d^.blockSize := blockSize;
   d^.idxBits   := idxBits;
   d^.offset := PWord(data + 10);
-  d^.symLen := PByte(NativeUInt(d) + SizeOf(TPairsData) + h * SizeOf(UInt64));
+  d^.symLen := PByte(NativeUInt(d) + SizeOf(TPairsData) + NativeUInt(h) * SizeOf(UInt64));
   d^.symPat := data + 12 + 2 * h;
   d^.minLen := minLen;
 
@@ -1543,8 +1541,8 @@ function SetupPairs(var ptr: PByte; tb_size: UInt64; var size: TTempArr; flags: 
 
     Ptr_1^ :=
       ( Ptr_2^
-        + UInt64(ReadLE16(PByte(NativeUInt(d^.offset) + i * SizeOf(Word))))
-        - UInt64(ReadLE16(PByte(NativeUInt(d^.offset) + (i + 1) * SizeOf(Word))))
+        + UInt64(ReadLE16(PByte(NativeUInt(d^.offset) + NativeUInt(i) * SizeOf(Word))))
+        - UInt64(ReadLE16(PByte(NativeUInt(d^.offset) + NativeUInt(i + 1) * SizeOf(Word))))
       ) div 2;
 
     Ptr_2 := Ptr_1;
@@ -1576,11 +1574,9 @@ function InitTable(be: PBaseEntry; const Namestr: AnsiString; atype: Integer): B
     ei: PEncInfoArr;
     enc: Integer;
     flagsByte: Byte;
-    map16: PWord;
     mapIdxDTZ: PDTZMapIdx;
 
     flagsDTZ: PByte;
-    count: TPieceArray;
 
   begin
   data := MapTb(Namestr, suffix[atype], be^.mapping[atype]);
@@ -1832,7 +1828,7 @@ function DecompressPairs(d: PPairsData; idx: UInt64): PByte;
 
     litIdx := litIdx - (symLen_Ptr[sym] + 1);
     code := code shl l;
-    bitCnt := bitCnt + l;
+    bitCnt := bitCnt + UInt32(l);
 
     if bitCnt >= 32 then
       begin
@@ -2135,6 +2131,9 @@ function ProbeTable(position : PTB_Position; const s : Integer; var resultCode :
     vpos, len : integer;
 
   begin
+  flags := 0;
+  t := 0;
+
   // KvK special case
   if (atype = WDL) and TB_BareKings(position) then
     begin
@@ -2177,7 +2176,7 @@ function ProbeTable(position : PTB_Position; const s : Integer; var resultCode :
 
         if be^.key <> key then
           begin
-          VPos := pos('v', Str);
+          VPos := pos(AnsiString('v'), Str);
           len := length(Str);
 
           str2 :=  RightStr(Str,  len - Vpos) + 'v' + LeftStr(Str,  Vpos-1);
@@ -2217,7 +2216,7 @@ function ProbeTable(position : PTB_Position; const s : Integer; var resultCode :
     if atype = DTZ then
       begin
       flags := PCE_E(be)^.dtzFlags;
-      if ((flags and 1) <> Ord(bside)) and not be^.symmetric then
+      if (((flags and 1) <> 0) <> bside) and not be^.symmetric then
         begin
         resultCode := CHANGE_STM;
         Result := 0;
@@ -2239,7 +2238,7 @@ function ProbeTable(position : PTB_Position; const s : Integer; var resultCode :
     if atype = DTZ then
       begin
       flags := PWN_E(be)^.dtzFlags[t];
-      if ((flags and 1) <> Ord(bside)) and not be^.symmetric then
+      if (((flags and 1) <> 0) <> bside) and not be^.symmetric then
         begin
         resultCode := CHANGE_STM;
         Result := 0;
@@ -2369,7 +2368,7 @@ function ProbeWDL(var Board : TBoard; var resultCode : Integer) : Integer;
   var
     movecount, k, v: Integer;
     bestCap, bestEp: Integer;
-    legalCaps: Boolean;
+    legalCaps, IsEp: Boolean;
     Moves : TMoveArray;
     Move : TMove;
     Position : TTB_Position;
@@ -2379,6 +2378,14 @@ function ProbeWDL(var Board : TBoard; var resultCode : Integer) : Integer;
 
   begin
   resultCode := OK;
+
+  // the tables assume no castling rights
+  if ((Board.MovedPieces and UInt64($9000000000000000)) = 0) or ((Board.MovedPieces and UInt64($1100000000000000)) = 0) or
+     ((Board.MovedPieces and $90) = 0) or ((Board.MovedPieces and $11) = 0) then
+    begin
+    resultCode := FAIL;
+    exit(0);
+    end;
 
   movecount := Board.GetValidMoves(Board.ToPlay, Moves, ViolentOnly);
 
@@ -2391,6 +2398,8 @@ function ProbeWDL(var Board : TBoard; var resultCode : Integer) : Integer;
 
     if move.CapturedPiece = 0 then
       continue;
+
+    IsEp := (Move.Piece = Pawn) and ((Board.EnPassant and (UInt64(1) shl Move.Dest)) <> 0);   // test before MakeMove, which stamps the ep square into every move
 
     Board.MakeMove(Move);
 
@@ -2409,7 +2418,7 @@ function ProbeWDL(var Board : TBoard; var resultCode : Integer) : Integer;
         Exit(2);
         end;
 
-      if not (Move.EnpassantCell <> 0) then
+      if not IsEp then
         bestCap := v
       else
         if v > bestEp then
@@ -2459,8 +2468,10 @@ function ProbeWDL(var Board : TBoard; var resultCode : Integer) : Integer;
     if Board.KingInCheck(Board.ToPlay) then
       goto no_stalemate;
 
-    if movecount > 0 then
-      goto no_stalemate;
+    movecount := Board.GetValidMoves(Board.ToPlay, Moves, All);      // any legal move other than an ep capture means no stalemate
+    for k := 1 to movecount do
+      if not ((Moves[k].Piece = Pawn) and ((Board.EnPassant and (UInt64(1) shl Moves[k].Dest)) <> 0)) then
+        goto no_stalemate;
 
     // Stalemate detected → ep capture is best
     resultCode := ZEROING_IS_BEST;
@@ -2614,7 +2625,7 @@ function TB_ProbeDTZ(var Board : TBoard; var success : Boolean) : Integer;
 
     MoveExists := Board.MoveExists(InCheck);
 
-    if (v = 1) and InCheck and MoveExists then
+    if (v = 1) and InCheck and not MoveExists then
       best := 1
      else if wdl > 0 then
       begin

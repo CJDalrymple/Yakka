@@ -143,8 +143,7 @@ class function T_OpeningBook.GetMove(key : UInt64; var Move : TMove; MoveSelecti
 
   var
     index, moveCount, xxx, score : integer;
-    expected, adjusted, best : double;
-    i, n : integer;
+    i : integer;
     PRNG : TPRNG;
 
   begin

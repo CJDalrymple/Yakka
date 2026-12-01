@@ -114,6 +114,7 @@ var
   Old_ThreadCount : integer;
   Old_MultiPVCount : integer;
   Old_TT_Size : integer;
+  Old_UseOwnBook : boolean;
   SpeedTestRunning : boolean;
 
 
@@ -124,6 +125,7 @@ procedure RestoreSearchState(PVS_Search : TSearch);
   PVS_Search.SupressBestMove := false;
   PVS_Search.MultiPVCount := Old_MultiPVCount;
   PVS_Search.SetThreadCount(Old_ThreadCount);
+  PVS_Search.UseOwnBook := Old_UseOwnBook;
 
   if PVS_Search.TransTable.Size <> Old_TT_Size then
     PVS_Search.TransTable.SetTableSize(Old_TT_Size);
@@ -164,21 +166,21 @@ procedure TestUpdate(Sender : TObject);
         begin
         Clock.Stop;
 
-        WriteMessage('Speed Test Finished >  ' + Clock.StopStr + #13#10);
-        WriteMessage(' ===========================================');
-        WriteMessage(' Version : ' + CurrentName + ' ' + CurrentVersion);
-        WriteMessage(' ');
-        WriteMessage(' Speedtest ' + IntToStr(SpeedTestRec.ThreadCount) + ' ' + IntToStr(SpeedTestRec.TT_Size) + ' ' + IntToStr(SpeedTestRec.RunTime));
+        WriteMessage(AnsiString('Speed Test Finished >  ' + Clock.StopStr + #13#10));
+        WriteMessage(AnsiString(' ==========================================='));
+        WriteMessage(AnsiString(' Version : ' + CurrentName + ' ' + CurrentVersion));
+        WriteMessage(AnsiString(' '));
+        WriteMessage(AnsiString(' Speedtest ' + IntToStr(SpeedTestRec.ThreadCount) + ' ' + IntToStr(SpeedTestRec.TT_Size) + ' ' + IntToStr(SpeedTestRec.RunTime)));
 
-        WriteMessage(' Thread count         : ' + IntToStr(TSearch(Sender).ThreadCount));
-        WriteMessage(' TT size [MB]         : ' + IntToStr(TSearch(Sender).TransTable.TableSize div 65_536));
-        WriteMessage(' Target duration      : ' + IntToStr(SpeedTestRec.Runtime) + ' (s)');
-        WriteMessage(' ');
-        WriteMessage(' Total nodes searched : ' + FormatFloat(',0' , SpeedTestRec.TotalNodes * 1.0));
-        WriteMessage(' Total search time    : ' + FormatFloat(',0' , SpeedTestRec.TotalDuration * 1.0 ) + ' ms');
+        WriteMessage(AnsiString(' Thread count         : ' + IntToStr(TSearch(Sender).ThreadCount)));
+        WriteMessage(AnsiString(' TT size [MB]         : ' + IntToStr(TSearch(Sender).TransTable.TableSize div 65_536)));
+        WriteMessage(AnsiString(' Target duration      : ' + IntToStr(SpeedTestRec.Runtime) + ' (s)'));
+        WriteMessage(AnsiString(' '));
+        WriteMessage(AnsiString(' Total nodes searched : ' + FormatFloat(',0' , SpeedTestRec.TotalNodes * 1.0)));
+        WriteMessage(AnsiString(' Total search time    : ' + FormatFloat(',0' , SpeedTestRec.TotalDuration * 1.0 ) + ' ms'));
         if SpeedTestRec.TotalDuration > 0 then
-          WriteMessage(' Nodes/second         : ' + FormatFloat(',0' , SpeedTestRec.TotalNodes * 1000 / SpeedTestRec.TotalDuration));
-        WriteMessage(' ===========================================' + #13#10);
+          WriteMessage(AnsiString(' Nodes/second         : ' + FormatFloat(',0' , SpeedTestRec.TotalNodes * 1000 / SpeedTestRec.TotalDuration)));
+        WriteMessage(AnsiString(' ===========================================' + #13#10));
 
         RestoreSearchState((Sender as TSearch));
         exit;
@@ -189,6 +191,8 @@ procedure TestUpdate(Sender : TObject);
     s := PAnsiChar(MoveStr);
 
     TestBoard.Reset;
+    MoveList.Clear;
+    TSearch(Sender).RepStartBoard := CopyBoard(TestBoard);
     isOK := MakeMoves(TestBoard, MoveList, s);
 
     MoveTime := Trunc(50_000.0 / (TestBoard.TurnNumber + 15) * SpeedTestRec.RunTime / 304.92);
@@ -225,6 +229,7 @@ procedure TestSetup(Threads, HashSize, RunTime : integer; var PVS_Search : TSear
   Old_ThreadCount := PVS_Search.ThreadCount;
   Old_MultiPVCount := PVS_Search.MultiPVCount;
   Old_TT_Size := PVS_Search.TransTable.Size;
+  Old_UseOwnBook := PVS_Search.UseOwnBook;
 
   PVS_Search.OnSearchFinished := TNotifyEvent(M);
   PVS_Search.DoProgressUpdates := false;
@@ -232,6 +237,14 @@ procedure TestSetup(Threads, HashSize, RunTime : integer; var PVS_Search : TSear
   PVS_Search.OnMessage := WriteMessage;
 
   PVS_Search.MultiPVCount := 1;
+
+  PVS_Search.DepthLimit := MaxSearchPly;
+  PVS_Search.NodeLimit := NodeLimit_Max;
+  PVS_Search.UseSoftTimeLimit := false;
+  PVS_Search.SearchMoveList[0] := 0;
+  PVS_Search.IsPondering := false;
+  PVS_Search.IsInfinite := false;
+  PVS_Search.UseOwnBook := false;
 
   SpeedTestRec.PositionCounter := 0;
   SpeedTestRec.GameCounter := 0;
@@ -252,8 +265,8 @@ procedure TestSetup(Threads, HashSize, RunTime : integer; var PVS_Search : TSear
   PVS_Search.Search_Result.time := 0;
 
   Clock.Start;
-  WriteMessage(' ');
-  WriteMessage('Speed Test Started  >  ' + Clock.StartStr);
+  WriteMessage(AnsiString(' '));
+  WriteMessage(AnsiString('Speed Test Started  >  ' + Clock.StartStr));
 
   version := Detect_x86_64_level;
 
@@ -267,7 +280,7 @@ procedure TestSetup(Threads, HashSize, RunTime : integer; var PVS_Search : TSear
   if PVS_Search.Use_TB = true then
     WriteMessage('Tablebases in Use');
 
-  WriteMessage('Expected Duration   >  ' + IntToStr(SpeedTestRec.Runtime) + ' (s)');
+  WriteMessage(AnsiString('Expected Duration   >  ' + IntToStr(SpeedTestRec.Runtime) + ' (s)'));
   TestUpdate(PVS_Search);
   end;
 

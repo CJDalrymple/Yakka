@@ -61,6 +61,7 @@ const
   Sequential = false;
 
   MaxSearchPly = 62;
+  MaxGamePly = 2047;
 
   ScoreMinValue = -32767 + MaxSearchPly * 2;         // -2^15 + 1 - margin
   ScoreMaxValue =  32767 - MaxSearchPly * 2;         //  2^15 - 1 + margin
@@ -94,6 +95,7 @@ const
             (20, 19, 19, 18, 17, 16),
             ( 0,  0,  0,  0,  0,  0));
 
+  NodeUpdateStride = 4096;
 
   // Search Parameters
 
@@ -101,7 +103,7 @@ const
   AspirationMinDepth = 5;
   QSearchPruneMargin = 205;
   ImprovingMargin = 18;
-  RFP_Margin_1 = 124;
+  RFP_Margin_1 = 121;
   RFP_Margin_2 = 197;
   RazoringMargin = 146;
   R_Null = 4;
@@ -112,21 +114,28 @@ const
   LMR_GameStageCutoff = 12;
   LMR_QuietHistoryMargin = 540;
 
+  ProbCutDepth = 5;
+  ProbCutReduction = 4;
+  ProbCutMargin = 100;
+  ProbCutImproving = 30;
+
   // Time Management Parameters
 
-  PonderFactor = 3.0;          // assumes 1 in 3 ponderhit
-  AspirationFactor = 1.33;     // budget time increase on aspiration research
-  BaseTimeFactor = 1.81;
-  CarryoverFactor = 0.83;      // carryover unused move budget to next move
-  StabilityStart = 1.15;       // increase for bestmove change
+  MoveOverhead = 20;           // ms
+  PonderFactor = 3.0;
+  AspirationFactor = 1.33;
+  BaseTimeStart = 1.20;
+  BaseTimeIncrement = 0.032;
+  BaseTimeCap = 3.65;
+  CarryoverFactor = 0.91;
+  StabilityStart = 1.15;
   StabilityDecay = 0.188;
-  BackLoadStart = 0.66;
-  BackLoadIncrement = 0.017;
+
 
 type
   TGameMoveList = record
     var
-     MoveArray : array[0..639] of TMove;
+     MoveArray : array[0..MaxGamePly] of TMove;
 
     class operator Initialize(out Dest: TGameMoveList);
     function Count : integer;
@@ -170,7 +179,7 @@ type
   THistList = array[0..MaxSearchPly + 8] of Integer;        // first value array[0] = hash value at ply = 0, etc
 
 type
-  TRepHashList = array[0..1023] of UInt64;
+  TRepHashList = array[0..MaxGamePly + MaxSearchPly + 16] of UInt64;
 
 type
   TTransRec = record
@@ -178,14 +187,19 @@ type
     Data : UInt64;
     end;
 
+  {$POINTERMATH ON}
+  PTransRec = ^TTransRec;
+  {$POINTERMATH OFF}
 
 type
   TTransTable = Class
     const
-      DefaultTableSize = UInt64($0400000);  // 2^22  entries = (2^22 x 16 bytes per entry) = 67,108,864 bytes = 64 MB
+      DefaultTableSize = 64;
+      pad = 4;
 
     var
       Table : array of TTransRec;
+      Slots : PTransRec;
 
       TableSize : UInt64;
       TableMask : UInt64;
@@ -210,6 +224,7 @@ type
     function FillPermill : integer;   //   100% = 1000
     procedure ClearTable;
     procedure NewSearch;
+    procedure ReduceAge;
     function Size : integer;
     end;
 
@@ -256,6 +271,7 @@ type
       KillerMoveB : TKillerMoveTable;
 
       NodeCount, PrevCount : Int64;
+      NextTimeCheck : Int64;
       SearchTime : UInt64;
       selDepth : integer;
 
@@ -297,123 +313,129 @@ type
 type
   TSearch = class
 
-      TransTable : TTransTable;
-      ABDADA_Table : T_ABDADA_Table;
+    TransTable : TTransTable;
+    ABDADA_Table : T_ABDADA_Table;
 
-      QuietHistory : TQuietHistoryTable;
-      ContHistory : TContHistoryTable;
+    QuietHistory : TQuietHistoryTable;
+    ContHistory : TContHistoryTable;
 
-      WhiteCounterMove : TCounterMoveTable;
-      BlackCounterMove : TCounterMoveTable;
+    WhiteCounterMove : TCounterMoveTable;
+    BlackCounterMove : TCounterMoveTable;
 
-      StartTick : Int64;
-      TickFrequency : Int64;
-      TickLimit : Int64;
-      TickCarryover : Int64;
+    StartTick : Int64;
+    TickFrequency : Int64;
+    TickLimit : Int64;
+    TickCarryover : Int64;
 
-      Searching : Boolean;
-      Stop : Boolean;
-      ShutDownUnderway : Boolean;
-      ReadyToSearch :Boolean;
+    Searching : Boolean;
+    Stop : Boolean;
+    ShutDownUnderway : Boolean;
+    ReadyToSearch :Boolean;
 
-      ThreadPool: TThreadPool;
+    MasterPool: TThreadPool;
+    ThreadPool: TThreadPool;
 
-      // Search Information
+    // Search Information
 
-      NodeCount : Int64;
-      SearchTime_ms : Int64;
+    NodeCount : Int64;
+    SearchTime_ms : Int64;
 
-      // Search Parameters
+    // Search Parameters
 
-      TimeLimit : UInt64;
-      StartBudgetTime : UInt64;
-      AdjBudgetTime : UInt64;
+    TimeLimit : UInt64;
+    StartBudgetTime : UInt64;
+    AdjBudgetTime : UInt64;
 
-      UseSoftTimeLimit : boolean;
-      IsPondering : boolean;
+    UseSoftTimeLimit : boolean;
+    IsPondering : boolean;
+    IsInfinite : boolean;
 
-      NodeLimit : Int64;
-      DepthLimit : integer;
-      ThreadCount : integer;
-      MultiPVCount : integer;
+    NodeLimit : Int64;
+    DepthLimit : integer;
+    ThreadCount : integer;
+    MultiPVCount : integer;
 
-      // Search Options:
+    // Search Options:
 
-      DoProgressUpdates : boolean;
-      SupressBestMove : boolean;
-      DoAspirationSearch : boolean;
+    DoProgressUpdates : boolean;
+    SupressBestMove : boolean;
+    DoAspirationSearch : boolean;
 
-      Use_TB : boolean;
-      TB_MaxPieceCount : integer;
-      TB_FilesPath : AnsiString;
-      TB_RootHit : boolean;
+    Use_TB : boolean;
+    TB_MaxPieceCount : integer;
+    TB_FilesPath : AnsiString;
+    TB_RootHit : boolean;
 
-      UseOwnBook : boolean;
-      ShowWDL : boolean;
-      WillPonder : boolean;
+    UseOwnBook : boolean;
+    ShowWDL : boolean;
+    WillPonder : boolean;
 
-      RepStartBoard : TBoard;
-      SearchMoveList : TMoveArray;
+    RepStartBoard : TBoard;
+    SearchMoveList : TMoveArray;
 
-      Search_Result : TSearchData;
-      BestMove : UInt64;
+    Search_Result : TSearchData;
+    BestMove : UInt64;
 
-      FOnSearchProgressUpdate : TNotifyEvent;
-      FOnSearchFinished : TNotifyEvent;
-      FOnMessageOut : TMessageOutProc;
+    FOnSearchProgressUpdate : TNotifyEvent;
+    FOnSearchFinished : TNotifyEvent;
+    FOnMessageOut : TMessageOutProc;
 
-      constructor Create;
-      destructor Destroy; override;
+    class var LMR_Table : array[0..36, 0..36] of word;      // reduction x 256 : the fraction is the chance of rounding up
 
-      procedure SetDefault;
-      procedure NewGame;
-      procedure PrepareForNextSearch;
+    class constructor Create_LMR_Table;
 
-      procedure StartInBackGround(const Board : TBoard; const GameMoveList : TGameMoveList);
-      procedure FullSearch(const Board : TBoard; const GameMoveList : TGameMoveList);
-      function BookMoveFound(const Board : TBoard) : boolean;
-      procedure Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_ResultFound, TB_BestMoveFound : boolean; HashCount : integer; const RepHashList : TRepHashList);
-      procedure RateMoves(var Board : TBoard; PrevMove : TMove; var moves : TMoveArray);
+    constructor Create;
+    destructor Destroy; override;
 
-      procedure ABDADA_Search(const Board : TBoard; const GameMoveList : TGameMoveList);
-      procedure ABDADA_Search_MultiThread(const Board : TBoard; const GameMoveList : TGameMoveList);
-      procedure ABDADA_Search_SingleThread(const Board : TBoard; const GameMoveList : TGameMoveList);
+    procedure SetDefault;
+    procedure NewGame;
+    procedure PrepareForNextSearch;
 
-      function PVS_Q(ThreadData : T_ThreadDataPtr; ply, alpha, beta, CheckCount: Integer; var Board : TBoard; Accumulator: PAccumulator): integer;
-      function PVS_ABDADA_Root(var Moves : TMoveArray; ThreadData : T_ThreadDataPtr; depth, alpha, beta : Integer; var Board : TBoard; PV_array : T_PV_array) : integer;
-      function PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, beta, NodeType : Integer; var Board : TBoard; var PV : TPVArray; Accumulator: PAccumulator;
-               DoNullMove : boolean; PrevMove, exclMove : TMove; InCheckHint : integer) : integer;
+    procedure StartInBackGround(const Board : TBoard; const GameMoveList : TGameMoveList);
+    procedure FullSearch(const Board : TBoard; const GameMoveList : TGameMoveList);
+    function BookMoveFound(const Board : TBoard) : boolean;
+    procedure Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_ResultFound, TB_BestMoveFound : boolean; HashCount : integer; const RepHashList : TRepHashList);
+    procedure RateMoves(var Board : TBoard; PrevMove : TMove; var moves : TMoveArray);
 
-      procedure ClearHistoryTables;
-      procedure ClearCounterMoveTables;
-      procedure SetTransTableSize(size : integer);
-      procedure SetThreadCount(value : integer);
-      procedure ClearTranspositionTable;
-      procedure Clear_ABDADA_Table;
+    procedure ABDADA_Search(const Board : TBoard; const GameMoveList : TGameMoveList);
+    procedure ABDADA_Search_MultiThread(const Board : TBoard; const GameMoveList : TGameMoveList);
+    procedure ABDADA_Search_SingleThread(const Board : TBoard; const GameMoveList : TGameMoveList);
 
-      function TicksToMilliseconds(Ticks : Int64) : UInt64;
-      function MillisecondsToTicks(Milliseconds : UInt64) : Int64;
-      function BudgetToTicks(Budget : UInt64) : Int64;
-      procedure AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UInt64; const Board : TBoard);
+    function PVS_Q(ThreadData : T_ThreadDataPtr; ply, alpha, beta, CheckCount: Integer; var Board : TBoard; Accumulator: PAccumulator): integer;
+    function PVS_ABDADA_Root(var Moves : TMoveArray; ThreadData : T_ThreadDataPtr; depth, alpha, beta : Integer; var Board : TBoard; PV_array : T_PV_array) : integer;
+    function PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, beta, NodeType : Integer; var Board : TBoard; var PV : TPVArray; Accumulator: PAccumulator;
+             DoNullMove : boolean; PrevMove, exclMove : TMove; InCheckHint : integer) : integer;
 
-     public
-      property OnSearchFinished: TNotifyEvent read FOnSearchFinished write FOnSearchFinished;
-      property OnProgressUpdate: TNotifyEvent read FOnSearchProgressUpdate write FOnSearchProgressUpdate;
+    procedure ClearHistoryTables;
+    procedure ClearCounterMoveTables;
+    procedure SetTransTableSize(size : integer);
+    procedure SetThreadCount(value : integer);
+    procedure ClearTranspositionTable;
+    procedure Clear_ABDADA_Table;
 
-      function GetElapsedTicks : Int64;
-      function GetElapsedMilliseconds : Int64;
+    function TicksToMilliseconds(Ticks : Int64) : UInt64;
+    function MillisecondsToTicks(Milliseconds : UInt64) : Int64;
+    function BudgetToTicks(Budget : UInt64) : Int64;
+    procedure AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UInt64; const Board : TBoard);
 
-      procedure StopSearch;
-      procedure ConcludeSearch; overload;
-      procedure ConcludeSearch(const FinalMsg : string); overload;
-      procedure Shutdown;
+   public
+    property OnSearchFinished: TNotifyEvent read FOnSearchFinished write FOnSearchFinished;
+    property OnProgressUpdate: TNotifyEvent read FOnSearchProgressUpdate write FOnSearchProgressUpdate;
 
-      function ResultMessage : string;
-      function ResultToStr : AnsiString;
+    function GetElapsedTicks : Int64;
+    function GetElapsedMilliseconds : Int64;
 
-      property OnMessage : TMessageOutProc read FOnMessageOut write FOnMessageOut;
+    procedure StopSearch;
+    procedure ConcludeSearch; overload;
+    procedure ConcludeSearch(const FinalMsg : AnsiString); overload;
+    procedure Shutdown;
 
-    end;
+    function ResultMessage : AnsiString;
+    function ResultToStr : AnsiString;
+
+    property OnMessage : TMessageOutProc read FOnMessageOut write FOnMessageOut;
+
+  end;
 
 type
   TSearchPtr = ^TSearch;
@@ -433,8 +455,6 @@ implementation
 function GenRandom; external ADVAPI32 name 'SystemFunction036';
 {$ENDIF}
 
-
-//  LMR_Cands, LMR_HistHits, LMP_Cands, LMP_Prunes : Int64;
 
 // Transposition Table ===============================================================
 
@@ -456,12 +476,8 @@ constructor TTransTable.Create;
 
   begin
   inherited Create;
-  TableSize := DefaultTableSize;
 
-  Setlength(Table, TableSize);
-  TableMask := UInt64(TableSize-2);
-
-  ClearTable;
+  setTableSize(DefaultTableSize);
   end;
 
 
@@ -482,8 +498,10 @@ procedure TTransTable.SetTableSize(MB_size : integer);
 
   TableSize := min(UInt64($01000000), TableSize);    // max size = 2^24 entries (x 16 bytes per entry) = 268,435,456 bytes = 256 MB
 
-  Setlength(Table, TableSize);
+  Setlength(Table, TableSize + pad);
   TableMask := UInt64(TableSize-2);
+
+  Slots := PTransRec((NativeUInt(@Table[0]) + 63) and not NativeUInt(63));
 
   ClearTable;
   end;
@@ -561,9 +579,9 @@ procedure TTransTable.StoreData(const Board : TBoard; Move : TMove; Score, Depth
   AdjustedScore := UInt64(Score + ScoreOffset);
 
   if score >= TB_WinCutoff then
-    AdjustedScore := AdjustedScore + ply                                        // saving Mate score to TT, so add ply
+    AdjustedScore := AdjustedScore + UInt64(ply)                                   // saving Mate score to TT, so add ply
    else if score <= -TB_WinCutoff then
-    AdjustedScore := AdjustedScore - ply;                                       // saving Mated score to TT, so subtract ply
+    AdjustedScore := AdjustedScore - UInt64(ply);                                  // saving Mated score to TT, so subtract ply
 
   PackedData := ((AdjustedScore and $FFFF) shl 48) or
                 (UInt64(SearchAge and $3FF) shl 36) or
@@ -571,31 +589,31 @@ procedure TTransTable.StoreData(const Board : TBoard; Move : TMove; Score, Depth
                 (UInt64(Flag and $3F) shl 24) or
                 (Move and $0000000000FFFFFF);
 
-  if (PackedData and $3FFFFF000000) >= (Table[Index].Data and $3FFFFF000000) then  // if priority of new entry is greater than that stored in first slot
+  if (PackedData and $3FFFFF000000) >= (Slots[Index].Data and $3FFFFF000000) then  // if priority of new entry is greater than that stored in first slot
     begin                                                                          // then replace entry in first slot
-    if (move = 0) and ((Table[index].UID xor Table[index].Data) = HashCode) then   // if new Data doesn't have a move, then keep previous move
-      PackedData := PackedData or (Table[index].Data and UInt64($FFFFFF));
+    if (move = 0) and ((Slots[index].UID xor Slots[index].Data) = HashCode) then   // if new Data doesn't have a move, then keep previous move
+      PackedData := PackedData or (Slots[index].Data and UInt64($FFFFFF));
 
-    Table[index].UID := HashCode xor PackedData;
-    Table[index].Data := PackedData;
+    Slots[index].UID := HashCode xor PackedData;
+    Slots[index].Data := PackedData;
     exit;
     end;
 
-  if (Table[index].UID xor Table[index].Data) = HashCode then
-     exit;
+  if (Slots[index].UID xor Slots[index].Data) = HashCode then
+    exit;
 
   inc(index);
 
-  if (Table[index].UID xor Table[index].Data) = Hashcode then
+  if (Slots[index].UID xor Slots[index].Data) = Hashcode then
     begin
-    if (PackedData and $3FFFFF000000) < (Table[Index].Data and $3FFFFF000000) then
+    if (PackedData and $3FFFFF000000) < (Slots[Index].Data and $3FFFFF000000) then
       exit
      else if (PackedData and UInt64($FFFFFF)) = 0 then
-      PackedData := PackedData or (Table[index].Data and UInt64($FFFFFF));      // if new Data doesn't have a move, then keep previous move
+      PackedData := PackedData or (Slots[index].Data and UInt64($FFFFFF));      // if new Data doesn't have a move, then keep previous move
     end;
 
-  Table[index].UID := HashCode xor PackedData;                                  // always replace
-  Table[index].Data := PackedData;
+  Slots[index].UID := HashCode xor PackedData;                                  // always replace
+  Slots[index].Data := PackedData;
   exit;
   end;
 
@@ -607,16 +625,16 @@ function TTransTable.RetrieveData(HashCode : UInt64; var Data : UInt64) : boolea
 
   begin
   result := true;
-  index := (HashCode and TableMask);        // first slot
+  index := (HashCode and TableMask);     // first slot
 
-  UID := Table[index].UID;
-  Data := Table[index].Data;
+  UID := Slots[index].UID;
+  Data := Slots[index].Data;
 
   if (UID xor Data) <> HashCode then
     begin
     inc(index);                          // second slot
-    UID := Table[index].UID;
-    Data := Table[index].Data;
+    UID := Slots[index].UID;
+    Data := Slots[index].Data;
     if (UID xor Data) <> HashCode then
       result := false;
     end;
@@ -632,20 +650,37 @@ procedure TTransTable.ClearTable;
 
   for i := 0 to TableSize - 1 do
     begin
-    Table[i].UID := InvalidBoard;
-    Table[i].Data := 0;
+    Slots[i].UID := InvalidBoard;
+    Slots[i].Data := 0;
     end;
+  end;
+
+
+procedure TTransTable.ReduceAge;
+  // called when SearchAge exceeds 1023, halves the age of every stored entry and reduces SearchAge by half
+  var
+    i : integer;
+    OldData, NewData : UInt64;
+
+  begin
+  for i := 0 to TableSize - 1 do
+    begin
+    OldData := Slots[i].Data;
+    NewData := (OldData and not UInt64($3FF000000000)) or ((((OldData shr 36) and $3FF) shr 1) shl 36);
+    Slots[i].UID := Slots[i].UID xor OldData xor NewData;
+    Slots[i].Data := NewData;
+    end;
+
+  SearchAge := SearchAge shr 1;
   end;
 
 
 procedure TTransTable.NewSearch;
   begin
   inc(SearchAge);
-  SearchAge := SearchAge and $3FF;
+  if SearchAge > $3FF then
+    ReduceAge;
   end;
-
-
-
 
 
 function TTransTable.FillPermill : integer;
@@ -656,7 +691,7 @@ function TTransTable.FillPermill : integer;
   FillCount := 0;
   if SearchAge > 0 then
     for i := 0 to 1023 do
-      if Age(Table[i].Data) = SearchAge then
+      if Age(Slots[i].Data) = SearchAge then
         inc(FillCount);
 
   result := (FillCount * 1000) div 1024;
@@ -826,6 +861,7 @@ procedure T_ThreadData.Reset;
 
   NodeCount := 0;
   PrevCount := 0;
+  NextTimeCheck := 0;
   SearchTime := 0;
   SelDepth := 1;
   ID := 0;
@@ -960,6 +996,7 @@ procedure TSearch.RateMoves(var Board : TBoard; PrevMove : TMove; var moves : TM
      else
       begin
       score := QuietHistory.Table[Board.ToPlay, Piece, Dest] div 4 + $2000;    // ensure score not -ve
+
       if PrevMove <> 0 then
         begin
         temp := ContHistory.Probe(Board.ToPlay, PrevMove, Moves[i]);
@@ -980,6 +1017,13 @@ procedure TSearch.RateMoves(var Board : TBoard; PrevMove : TMove; var moves : TM
 
     moves[i] := moves[i] and UInt64($0000FFFFFFFFFFFF) or (UInt64(Score and $FFFF) shl 48);
     end;
+  end;
+
+
+procedure PrefetchLine(P : Pointer);
+  asm
+  .NOFRAME
+  prefetcht0 [rcx]
   end;
 
 
@@ -1015,6 +1059,76 @@ function IsMateScore(Score : integer) : boolean;
 
 //   TSearchEngine_PVS =======================================================
 
+
+class constructor TSearch.Create_LMR_Table;
+  const
+    factor = 0.30;
+    floor = 4.8;
+    ceiling = 8.0;
+    MoveCutoff = 4;
+    MoveFloor = 4.5;
+    DepthCutoff = 4;
+    DepthFloor = 4.1;
+
+  var
+    d, m : integer;
+    x : double;
+
+  begin
+  for d := low(LMR_Table) to high(LMR_Table) do
+    for m := low(LMR_Table[0]) to high(LMR_Table[0]) do
+      if (d < 3) or (m < 3) then
+        LMR_Table[d, m] := 0
+       else
+        begin
+        x := min(max(power(m * d, factor), floor), ceiling);
+
+        if m < MoveCutoff then
+          x := min(x, MoveFloor);
+
+        if d < DepthCutoff then
+          x := min(x, DepthFloor);
+
+        LMR_Table[d, m] := round(x * 256);
+        end;
+  end;
+
+  (*
+class constructor TSearch.Create_LMR_Table;
+  const
+    floor = 5;
+    ceiling = 8;
+    factor = 0.3;
+
+    MoveCutoff = 5;
+    MoveFloor = 5;
+
+    DepthCutoff = 5;
+    DepthFloor = 5;
+
+  var
+    d, m, value : integer;
+
+  begin
+  for d := low(LMR_Table) to high(LMR_Table) do
+    for m := low(LMR_Table[0]) to high(LMR_Table[0]) do
+      if (d < 3) or (m < 3) then
+        LMR_Table[d, m] := 0
+       else
+        begin
+        value := min(max(round(power(m * d, factor)), floor), ceiling);
+
+        if m < MoveCutoff then
+          value := min(value, MoveFloor);
+
+         if d < DepthCutoff then
+          value := min(value, DepthFloor);
+
+        LMR_Table[d, m] := value;
+        end;
+  end;
+               *)
+
 constructor TSearch.Create;
   begin
   inherited Create;
@@ -1029,6 +1143,14 @@ constructor TSearch.Create;
   ShutdownUnderway := false;
   OnSearchFinished := nil;
   OnProgressUpdate := nil;
+
+  if MasterPool = nil then
+    begin
+    MasterPool := TThreadPool.Create;
+    MasterPool.SetMinWorkerThreads(1);
+    MasterPool.SetMaxWorkerThreads(1);
+    MasterPool.UnlimitedWorkerThreadsWhenBlocked := False;
+    end;
 
   if ThreadPool = nil then
     begin
@@ -1051,6 +1173,9 @@ destructor TSearch.Destroy;
 
   if assigned(ThreadPool) then
     ThreadPool.Free;
+
+  if assigned(MasterPool) then
+    MasterPool.Free;
 
   if syzygy.TB_Initialized and (TB_MaxPieceCount > -1) then
     TB_Free;
@@ -1096,9 +1221,10 @@ function TSearch.PVS_Q(ThreadData : T_ThreadDataPtr; ply, alpha, beta, CheckCoun
   if (Board.HalfCount >= 100) and not InCheck then
     exit(0);
 
+  StandPat := InvalidScore;
+
   if not InCheck then
     begin
-
     Standpat := ScoreFromAccumulator(Accumulator, Board);
 
     if Standpat >= beta then
@@ -1140,7 +1266,6 @@ function TSearch.PVS_Q(ThreadData : T_ThreadDataPtr; ply, alpha, beta, CheckCoun
     SortMoves(Moves);
     end;
 
-
   Updated_Accumulator := PAccumulator(((NativeUInt(@Alignable_Accumulator) + 63) and not 63));
 
   for k := 1 to movecount do
@@ -1169,6 +1294,7 @@ function TSearch.PVS_Q(ThreadData : T_ThreadDataPtr; ply, alpha, beta, CheckCoun
         continue;
       end;
 
+    PrefetchLine(@EvalHashTable.Table[integer((TempBoard.Hash xor TempBoard.HalfMoveHash xor Game_Net.Hash) and T_EvalHash_Table.TableMask)]);
     Update_Accumulator(Accumulator, Updated_Accumulator, Move, TempBoard);
     value := -PVS_Q(threadData, ply+1, -beta, -alpha, ChecksRemaining, TempBoard, Updated_Accumulator);
 
@@ -1193,16 +1319,16 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
     R = 3;
 
   var
-    i, k, f : integer;
+    i, k, f, t : integer;
     value, TTFlag, alphaOrig, StaticEval, Best : integer;
     Move, KillerMove, BestMove, CounterMove, TempMove, TTMove : TMove;
     Moves : TMoveArray;
     Movecount, QuietsTried : integer;
     HashCode, TT_Data, MoveHash : UInt64;
     TempEp : UInt64;
-    DataExists, DataExists_A, InCheck, IsPV, Improving : boolean;
+    DataExists, InCheck, IsPV, Improving : boolean;
     PV1 : TPVArray;
-    NewNodetype, c, m, epCell, piece : integer;
+    NewNodetype, m, epCell, piece : integer;
     NewDepth, NullDepth, FullDepth : integer;
     LMR_Flag : boolean;
     FullDepthMoves, LMR : integer;
@@ -1217,6 +1343,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
     WDL_result, TB_score, TB_bound, modifier : integer;
     TB_success : boolean;
     ChildInCheck : integer;
+    ProbCutBeta : integer;
 
   begin
   PV[0] := 0;
@@ -1224,22 +1351,32 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
   if Stop or (ply > MaxSearchPly) then
     exit(InvalidScore);
 
-  if not IsPondering then
+  if not (IsPondering or IsInfinite) and (ThreadData.InitialDepth > 1) then   // always complete depth 1
     begin
-    QueryPerformanceCounter(NowTick);
-
-    ElapsedTicks := NowTick - StartTick;
-
-    if ElapsedTicks < 0 then
-      ElapsedTicks := ElapsedTicks + High(Int64);
-
-    if ElapsedTicks > TickLimit then
+    if ThreadData.NodeCount >= ThreadData.NextTimeCheck then                  // read the clock every 1024 nodes
       begin
-      Stop := true;
-      exit(InvalidScore);
+      ThreadData.NextTimeCheck := ThreadData.NodeCount + 1024;
+      QueryPerformanceCounter(NowTick);
+
+      ElapsedTicks := NowTick - StartTick;
+
+      if ElapsedTicks < 0 then
+        ElapsedTicks := ElapsedTicks + High(Int64);
+
+      if ElapsedTicks > TickLimit then
+        begin
+        Stop := true;
+        exit(InvalidScore);
+        end;
       end;
 
-    if NodeCount >= NodeLimit then
+    if (ThreadCount > 1) and (NodeLimit < NodeLimit_Max) and (ThreadData.NodeCount - ThreadData.PrevCount >= NodeUpdateStride) then
+      begin
+      AtomicIncrement(NodeCount, ThreadData.NodeCount - ThreadData.PrevCount);
+      ThreadData.PrevCount := ThreadData.NodeCount;
+      end;
+
+    if NodeCount + ThreadData.NodeCount - ThreadData.PrevCount >= NodeLimit then     // nodes added so far + this thread's not yet added
       begin
       Stop := true;
       exit(InvalidScore);
@@ -1260,10 +1397,8 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
 
   // check for draw by insufficient mating material
 
-  if Board.Gamestage <= 6 then
-    if Board.InsufficientMaterial then
-      exit(0);
-
+  if Board.InsufficientMaterial then
+    exit(0);
 
   //  Check for repetition & if so score this position as draw
 
@@ -1290,7 +1425,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
       end;
     end;
 
-
   // protect PV from overflow
 
   if ply = MaxSearchPly then
@@ -1304,7 +1438,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
   if (Board.HalfCount >= 100) and not InCheck then
     exit(0);
 
-
   // do depth extension before probing TT to ensure consistency when setting alpha & avoid bug in search
 
   if (InCheck and (Depth < 2)) or (PrevMove.PromotionPiece <> 0) then
@@ -1315,7 +1448,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
   BestMove := 0;
   alphaOrig := alpha;
   TTMove := 0;
-
 
   // syzygy
 
@@ -1328,7 +1460,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
       begin
       if Board.ToPlay = White then
         modifier := (ThreadData.RootWhiteMaterial - ThreadData.RootBlackMaterial)    // modifier used to try to avoid pointless sacrifice to decend into known won position
-                  - (Board.MaterialValue(white) - Board.MaterialValue(black))        // i.e. prefer won position with most material
+                  - (Board.MaterialValue(white) - Board.MaterialValue(black))        // i.e. prefer won position with more material
        else
         modifier := (ThreadData.RootBlackMaterial - ThreadData.RootWhiteMaterial)
                   - (Board.MaterialValue(black) - Board.MaterialValue(white));
@@ -1350,12 +1482,12 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
               TB_bound := ftExact;
               end;
 
-         1 :  begin                          // TB cursed win
+        1  :  begin                          // TB cursed win
               value := 1;
               TB_bound := ftExact;
               end;
 
-        2 :   begin                          // TB win
+        2  :  begin                          // TB win
               value := TB_Win - ply - modifier;
               TB_bound := ftLowerBound;
               end
@@ -1388,6 +1520,16 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
 
   if depth = 0 then
     begin
+    if not IsPV and (exclMove = 0) and TransTable.RetrieveData(Board.Hash, TT_Data) then
+      begin
+      TTscore := TransTable.Score(TT_Data, ply);
+      TTFlag := TransTable.Flag(TT_Data);
+      if ((TTFlag = ftLowerBound) or (TTFlag = ftExact)) and (TTscore >= beta) then
+        exit(TTscore);
+      if ((TTFlag = ftUpperBound) or (TTFlag = ftExact)) and (TTscore <= alpha) then
+        exit(TTscore);
+      end;
+
     value := PVS_Q(ThreadData, ply, alpha, beta, 1, Board, Accumulator);
 
     if Stop then
@@ -1397,7 +1539,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
     end;
 
   DataExists := TransTable.RetrieveData(Board.Hash, TT_Data);
-
 
   // Check transposition table
 
@@ -1417,16 +1558,17 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
          else if (TTFlag <> ftLowerBound) and (TTscore <= alpha) then   // i.e. an upper bound or exact value that is below alpha so can cut
           exit(TTscore);
         end;
-
-      if (TTFlag = ftUpperBound) and (TTscore < Beta) and (depth - R_Null - depth div 4 <= TTDepth)  then
-        DoNullMove := false;
       end;
+
+    if (TTFlag = ftUpperBound) and (TTscore < Beta) and (depth - R_Null - depth div 4 <= TTDepth)  then
+      DoNullMove := false;
     end;
 
   Improving := false;
   StaticEval := InvalidScore;
   if not InCheck then
     StaticEval := ScoreFromAccumulator(Accumulator, Board);
+
   ThreadData.EvalHist[ply] := StaticEval;
 
   if not InCheck and (ply >= 6) then
@@ -1462,7 +1604,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
 
   movecount := Board.GetValidMoves(Board.ToPlay, Moves, All);
 
-
   // Check for immediate win or stalemate
 
   if movecount = 0 then
@@ -1476,7 +1617,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
 
   // Recursive Null Move forward pruning
 
-  if DoNullMove and (depth > 2) and (movecount > 4) and not (InCheck or IsPV) and (exclMove = 0) then
+  if DoNullMove and (depth > 2) and (movecount > min(max(Board.GameStage div 2, 6), 12)) and not (InCheck or IsPV) and (exclMove = 0) then // 1.6.043
     if not Board.PawnsOnly(Board.ToPlay) then
       begin
       value := StaticEval;
@@ -1496,6 +1637,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
           end;
 
         Board.Hash:= Board.Hash xor Board.PlayerHash;           // swap player
+        PrefetchLine(@TransTable.Slots[NativeInt(Board.Hash and TransTable.TableMask)]);
         Board.ToPlay := 1 - Board.ToPlay;                       // swap player
 
         NullDepth := max(depth - R_Null - depth div 4 - ord(improving), 1);
@@ -1521,8 +1663,8 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
         if value = -InvalidScore then
           exit(InvalidScore);
 
-        if (value >= beta) and (abs(value) < TB_WinCutoff) then        // verify in case zugzwang, adds approx 10% to search time but avoids at least some errors
-          if (depth > NMP_VerificationDepth) or (depth > ply) then     // don't do verification at lower depths
+        if (value >= beta) and (value < TB_WinCutoff) then          // verify in case zugzwang, adds approx 10% to search time but avoids at least some errors
+          if (depth > NMP_VerificationDepth) or (depth > ply) then  // don't do verification at lower depths
             begin
             value := PVS_ABDADA(ThreadData, ply, NullDepth, beta - 1, beta, NodeType, Board, PV1, Accumulator, OmitNull, PrevMove, 0, 0);
 
@@ -1530,13 +1672,12 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
               exit(InvalidScore);
             end;
 
-        if (value >= beta) and (abs(value) < TB_WinCutoff) then
+        if (value >= beta) and (value < TB_WinCutoff) then
           exit(beta);
         end;
       end;
 
   RateMoves(Board, PrevMove, Moves);
-
 
   // Killer Move Hueristic
 
@@ -1581,17 +1722,18 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
     end;
 
 
-  if ThreadData.SearchingPV and (ThreadData.RootPV[0] > ply) then               // prioritise PV moves (important for correct funtioning of firstrootmovesearched)
+  if ThreadData.SearchingPV and (ThreadData.RootPV[0] > ply) then               // prioritise PV moves
     begin
     ThreadData.SearchingPV := false;
     for i := 1 to Movecount do
       if (Moves[i] and $FFFFFF) = (ThreadData.RootPV[ply+1] and $FFFFFF) then
         begin
-        Moves[i] := Moves[i] or UInt64($8800000000000000);
+        Moves[i] := Moves[i] or UInt64($7800000000000000);
         ThreadData.SearchingPV := true;
         break;
         end;
     end;
+
 
   if DataExists and (TTMove <> 0) then                                          // identify hash move also as priority to search
     begin
@@ -1603,59 +1745,54 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
         end;
     end;
 
-
   SortMoves(Moves);
 
   Updated_Accumulator := PAccumulator(((NativeUInt(@Alignable_Accumulator) + 63) and not 63));
 
 
-  // Enhanced Forward Pruning
+  // ProbCut
 
-  if (NodeType = Cut_Node) and not InCheck and (exclMove = 0) then
+  if not (IsPV or InCheck) and (exclMove = 0) and (depth >= ProbCutDepth) and (abs(beta) < TB_WinCutoff) and (StaticEval <> InvalidScore) then
     begin
-    if depth > (R+5) then
-      begin
-      PV1[0] := 0;
+    ProbCutBeta := min(beta + ProbCutMargin - ProbCutImproving * ord(Improving), TB_WinCutoff - 1);
 
-      c := 0;
-      m := 1;
-
-      while m <= min(4, MoveCount) do
+    if not (DataExists and (TTDepth >= depth - 3) and (TTscore < ProbCutBeta)) then
+      for i := 1 to MoveCount do
         begin
-        Move := Moves[m];                   // to avoid ruining move ordering info
+        Move := Moves[i];
+        if (Move.CapturedPiece = 0) or (PieceValue[Move.CapturedPiece] < ProbCutBeta - StaticEval) then
+          continue;
 
         TempBoard := CopyBoard_asm(Board);
         TempBoard.MakeMove(Move);
 
-        NewNodetype := ALL_Node;
+        TempBoard_2 := CopyBoard_asm(TempBoard);
+        SEE_Value := PieceValue[Move.CapturedPiece] - TempBoard_2.SEE(Move);
+        if SEE_Value < ProbCutBeta - StaticEval then
+          continue;
 
-        DataExists_A := TransTable.RetrieveData(TempBoard.Hash, TT_Data);
+        Inc(ThreadData.NodeCount);
+        ThreadData.RepHashList[PlayedCount + ply + 1] := TempBoard.Hash;
+        Update_Accumulator(Accumulator, Updated_Accumulator, Move, TempBoard);
 
-        if (DataExists_A = true) and (depth - R - 1 <= TransTable.Depth(TT_Data)) and (TransTable.Flag(TT_Data) <> ftLowerBound) then
-          value := -TransTable.Score(TT_Data, ply+1)
-         else
+        value := -PVS_Q(ThreadData, ply+1, -ProbCutBeta, -ProbCutBeta+1, 1, TempBoard, Updated_Accumulator);
+
+        if (value >= ProbCutBeta) and (value <> -InvalidScore) then
           begin
-          Inc(ThreadData.NodeCount);
-
-          Update_Accumulator(Accumulator, Updated_Accumulator, Move, TempBoard);
-          ThreadData.RepHashList[PlayedCount + ply + 1] := TempBoard.Hash;
-
-          value := -PVS_ABDADA(ThreadData, ply+1, depth-1-R, -beta, -beta+1, NewNodetype, TempBoard, PV1, Updated_Accumulator, DoNull, Move, 0, -1);
+          PV1[0] := 0;
+          value := -PVS_ABDADA(ThreadData, ply+1, depth - ProbCutReduction, -ProbCutBeta, -ProbCutBeta+1, -NodeType, TempBoard, PV1, Updated_Accumulator, DoNull, Move, 0, -1);
           end;
 
-        if Stop then
+        if Stop or (value = -InvalidScore) then
           exit(InvalidScore);
 
-        if value >= beta then
+        if value >= ProbCutBeta then
           begin
-          inc(c);
-          if c >= 2 then
-            exit(beta);
+          TransTable.StoreData(Board, Move and $FFFFFF, value, min(depth - 3, 63), ftLowerBound, Ply);
+          if value < TB_WinCutoff then
+            exit(value - (ProbCutBeta - beta));
           end;
-
-        inc(m);
         end;
-      end;
     end;
 
 
@@ -1676,19 +1813,30 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
             begin
             value := -TransTable.Score(TT_Data, ply+1);
 
-            if (TransTable.Flag(TT_Data) = ftExact) and (value > alpha) and (value < beta) then
+            if value >= beta then
               begin
-              alpha := value;
-              best := value;
-              bestmove := (Move and $FFFFFF);
-              bestmove.setscore(best);
+              t := 0;                      // check for repetition
+              if (ThreadData.NullCount = 0) and (Move.CapturedPiece = 0) and (Move.Piece <> Pawn) then
+                begin
+                m := max(PlayedCount + ply - Board.HalfCount, 0);
+                i := PlayedCount + ply - 3;
+                while i >= m do
+                  begin
+                  if ThreadData.RepHashList[i] = HashCode then
+                    begin
+                    if i >= PlayedCount then t := t + 2 else t := t + 1;
+                    if t >= 2 then break;
+                    end;
+                  i := i - 2;
+                  end;
+                end;
 
-              PV[1] := BestMove;
-              PV[0] := 1;
+              if t < 2 then
+                exit(value)               // genuine cutoff
+               else if beta <= 0 then
+                exit(0);                  // a draw by repetition
               end;
 
-            if value >= beta then
-              exit(value);
             end;
         end;
       end;
@@ -1700,7 +1848,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
   if (TTMove = 0) and IsPV and (exclMove = 0) then
     if depth > 6 then
       depth := depth - 2;
-
 
   // Search
 
@@ -1719,18 +1866,18 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
 
   for k := 1 to movecount do
     begin
-    PV1[0] := 0;     // important - must be inside move loop to prevent incorrect PV
+    PV1[0] := 0;
 
     if (exclMove <> 0) and ((Moves[k] and $FFFFFF) = (exclMove and $FFFFFF)) then
       continue;
 
-    if (ThreadCount > 1) and (depth > 2) and (k > 1) then     // no need to do this if it is first move in list
+    if (ThreadCount > 1) and (depth > 2) and (k > 1) then
       begin
       f := 0;
       moveHash := (Moves[k] and $FFFFFF) xor Board.Hash xor UInt64(depth * $4AF89F927AD5);
 
       while (f+k < moveCount) and ABDADA_Table.SearchInProgress(movehash) do    // defer search of this move as another thread is searching it
-        begin                                                                          // swap with next move in list
+        begin                                                                   // swap with next move in list
         inc(f);
         moveHash := (Moves[k+f] and $FFFFFF) xor Board.Hash xor UInt64(depth * $4AF89F927AD5);
         tempMove := Moves[k];
@@ -1740,7 +1887,6 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
       end;
 
     move := Moves[k];
-
 
     // singular extension
 
@@ -1770,12 +1916,14 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
           PV1[0] := 0;
           end;
 
-
     FullDepth := Max(depth - 1 + sExtension, 0);
     newDepth := FullDepth;
 
     TempBoard := CopyBoard_asm(Board);
     TempBoard.MakeMove(Move);
+
+    PrefetchLine(@TransTable.Slots[NativeInt(TempBoard.Hash and TransTable.TableMask)]);
+    PrefetchLine(@EvalHashTable.Table[integer((TempBoard.Hash xor TempBoard.HalfMoveHash xor Game_Net.Hash) and T_EvalHash_Table.TableMask)]);
 
     Inc(ThreadData.NodeCount);
     ThreadData.RepHashList[PlayedCount + ply + 1] := TempBoard.Hash;
@@ -1815,7 +1963,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
       LMR := 0;
       if LMR_Flag = true then
         begin
-        LMR := max((GetHighBit(k*3) * GetHighBit(depth + 3)) shr 2, 4) - ord(improving);
+        LMR := integer(max((GetHighBit(k*3) * GetHighBit(depth + 3)) shr 2, 4)) - ord(improving);       // Blocky
 
         if moves[k] >= $1000000000000000 then     // a quiet move,  LMR_Flag = true only for moves that satisfy < $4000000000000000
           begin
@@ -1842,7 +1990,7 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
         if NodeType = PV_Node then
           LMR := LMR div 2;
 
-        newdepth := max(1, newdepth - LMR);
+        newdepth := max(1, newdepth - max(LMR, 0));
         end;
 
       if (moves[k] < $4000000000000000) and (moves[k] >= $1000000000000000)  then  // quiet move
@@ -1921,6 +2069,9 @@ function TSearch.PVS_ABDADA(ThreadData : T_ThreadDataPtr; ply, depth, alpha, bet
     if Stop then
       exit(InvalidScore);
     end;
+
+  if (Best = InvalidScore) and (exclMove <> 0) and not Stop then
+    Best := alphaOrig;
 
   if IsPV and (BestMove <> 0) then
     begin
@@ -2025,6 +2176,7 @@ function TSearch.PVS_ABDADA_Root(var Moves : TMoveArray; ThreadData : T_ThreadDa
   movecount := Moves[0];
 
   RateMoves(Board, 0, Moves);
+
   if ThreadData.SearchingPV and (ThreadData.RootPV[0] > 0) then               // prioritise PV moves (important for correct funtioning of firstrootmovesearched)
     begin
     ThreadData.SearchingPV := false;
@@ -2207,6 +2359,9 @@ procedure TSearch.StopSearch;
 
 procedure TSearch.ConcludeSearch;
   begin
+  while (IsPondering or IsInfinite) and not Stop do      // UCI: no bestmove while pondering until ponderhit or stop
+    sleep(1);
+
   if Assigned(FOnSearchProgressUpdate) then
     FOnSearchProgressUpdate(Self);
 
@@ -2214,10 +2369,11 @@ procedure TSearch.ConcludeSearch;
   end;
 
 
-procedure TSearch.ConcludeSearch(const FinalMsg : string);
+procedure TSearch.ConcludeSearch(const FinalMsg : AnsiString);
 
   begin
   IsPondering := false;
+  IsInfinite := false;
   Stop := false;
   ReadyToSearch := false;
   SearchMoveList[0] := 0;
@@ -2235,9 +2391,9 @@ procedure TSearch.ConcludeSearch(const FinalMsg : string);
   end;
 
 
-function TSearch.ResultMessage : string;
+function TSearch.ResultMessage : AnsiString;
   var
-    InfoPrefix : string;
+    InfoPrefix : AnsiString;
 
   begin
   result := '';
@@ -2314,16 +2470,16 @@ function TSearch.ResultToStr : AnsiString;
     nps := 0.0;
 
   if Search_Result.score >= MateScoreCutoff then
-    result := 'info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score mate ' + IntToStr( (ScoreMaxValue - Search_Result.score + 1) div 2)   + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
-                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ' + PVToStr(Search_Result.PV, Search_Result.Depth)
+    result := AnsiString('info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score mate ' + IntToStr( (ScoreMaxValue - Search_Result.score + 1) div 2)   + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
+                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ') + PVToStr(Search_Result.PV, Search_Result.Depth)
 
   else if Search_Result.score <= -MateScoreCutoff then
-    result := 'info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score mate -' + IntToStr( (ScoreMaxValue + Search_Result.score + 1) div 2)  + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
-                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ' + PVToStr(Search_Result.PV, Search_Result.Depth)
+    result := AnsiString('info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score mate -' + IntToStr( (ScoreMaxValue + Search_Result.score + 1) div 2)  + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
+                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ') + PVToStr(Search_Result.PV, Search_Result.Depth)
 
   else
-    result := 'info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score cp ' + IntToStr(Search_Result.score)  + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
-                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ' + PVToStr(Search_Result.PV, Search_Result.Depth);
+    result := AnsiString('info depth ' + IntToStr(Search_Result.Depth) + ' seldepth ' + IntToStr(Search_Result.selDepth) + ' score cp ' + IntToStr(Search_Result.score)  + ' nodes ' + FormatFloat('0', Search_Result.nodes) +
+                           ' nps ' + FormatFloat('0', nps) + ' time ' + IntToStr(Search_Result.time) + ' pv ') + PVToStr(Search_Result.PV, Search_Result.Depth);
   end;
 
 
@@ -2374,6 +2530,7 @@ procedure TSearch.SetDefault;
   NodeLimit := NodeLimit_Max;
   SearchMoveList[0] := 0;
   IsPondering := false;
+  IsInfinite := false;
 
   RepStartBoard.Reset;
 
@@ -2468,14 +2625,14 @@ function TSearch.BudgetToTicks(Budget : UInt64) : Int64;
 
 procedure TSearch.AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UInt64; const Board : TBoard);
   var
-    RemainingMoves, Draft, Backload : double;
+    RemainingMoves, Draft, BaseTimeFactor : double;
     PonderIncrease : UInt64;
     TimeRemaining, Increment, OpponentTimeRemaining, OpponentIncrement, MoveNumber : UInt64;
-    CarryoverTime : Int64;
+    CarryoverTime : UInt64;
 
   begin
-  MoveNumber := Board.TurnNumber;
-  RemainingMoves := MAX((((((((6.3830E-12 * MoveNumber) -5.971148E-09) * MoveNumber + 2.167290653E-06) * MoveNumber) -3.866640315E-04) * MoveNumber + 3.456441656E-02) * MoveNumber -1.44359537) * MoveNumber + 51.856, 4);
+  MoveNumber := min(Board.TurnNumber, UInt64(242));
+  RemainingMoves := (((((((6.3830E-12 * MoveNumber) -5.971148E-09) * MoveNumber + 2.167290653E-06) * MoveNumber) -3.866640315E-04) * MoveNumber + 3.456441656E-02) * MoveNumber -1.44359537) * MoveNumber + 51.856;
 
   if Board.ToPlay = White then
     begin
@@ -2492,6 +2649,9 @@ procedure TSearch.AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UI
     OpponentIncrement := winc;
     end;
 
+  if Increment < MoveOverhead then
+    RemainingMoves := max(RemainingMoves, 20.0);
+
   if TimeRemaining > Increment then
     TimeLimit := TimeRemaining - Increment    // always keep one increment as safety buffer
    else
@@ -2500,7 +2660,10 @@ procedure TSearch.AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UI
   if MovesToGo = 1 then
     begin
     UseSoftTimeLimit := false;
-    TimeLimit := max(TimeRemaining, 2);
+    if TimeRemaining > 2 * MoveOverhead then
+      TimeLimit := TimeRemaining - MoveOverhead      // the clock refills after this move, but the GUI still needs its margin
+     else
+      TimeLimit := max(TimeRemaining div 2, 1);
     exit;
     end;
 
@@ -2518,17 +2681,18 @@ procedure TSearch.AllocateTimeForSearch(MovesToGo, wtime, winc, btime, binc : UI
   TickCarryover := 0;
 
   if MovesToGo > 0 then
-    StartBudgetTime := (((MovesToGo - 1) * Increment + TimeRemaining + PonderIncrease) * 112) div (128 * (max(MovesToGo, 1)))
+    StartBudgetTime := min((((MovesToGo - 1) * Increment + TimeRemaining + PonderIncrease) * 112) div (128 * (max(MovesToGo, 1))), TimeRemaining div 2)
    else
     begin
     Draft := 0;
+
     if TimeRemaining + PonderIncrease >  CarryoverTime + Increment then
       Draft := TimeRemaining + PonderIncrease - CarryoverTime - Increment;
 
-    BackLoad := min(BackLoadIncrement * MoveNumber + BackLoadStart, 2.0);
-    Draft := Draft * BaseTimeFactor * BackLoad;
+    BaseTimeFactor := min(BaseTimeStart + MoveNumber * BaseTimeIncrement, BaseTimeCap);
+    Draft := Draft * BaseTimeFactor;
 
-    StartBudgetTime := min( round(Draft / RemainingMoves) + Increment + CarryoverTime, TimeRemaining - Increment);
+    StartBudgetTime := min( UInt64(round(Draft / RemainingMoves)) + CarryoverTime, TimeRemaining - Increment);
     end;
 
   if (StartBudgetTime > TimeRemaining) or (StartBudgetTime < 2) then
@@ -2555,20 +2719,29 @@ procedure TSearch.StartInBackGround(const Board : TBoard; const GameMoveList : T
                 ABDADA_Search(Board, GameMoveList);
                 end,
 
-            ThreadPool);
+            MasterPool);
   end;
 
 
 procedure TSearch.ABDADA_Search(const Board : TBoard; const GameMoveList : TGameMoveList);
   var
     WaitMs : integer;
+    NetSelection : integer;
 
   begin
   WaitMs := 0;
+  QueryPerformanceCounter(StartTick);
+
   while (ReadyToSearch = false) and (WaitMs < 1000) do
     begin
     sleep(1);
     inc(WaitMs);
+    end;
+
+  if MoE_Active then
+    begin
+    NetSelection := Gate_Net.SelectNet(Board);      //  mixture of experts : the gate picks one net for the
+    Game_Net := @Game_Nets[NetSelection];           //  whole search, before any search thread starts
     end;
 
   if ThreadCount > 1 then
@@ -2604,9 +2777,6 @@ function TSearch.BookMoveFound(const Board : TBoard): boolean;
     Search_Result.selDepth := 1;
     Search_Result.nodes := 1;
     Search_Result.time := 0;
-
-    while IsPondering and not stop do      // wait until ponderhit or stop
-      sleep(1);
 
     if DoProgressUpdates = true then
       if Assigned(FOnMessageOut) then
@@ -2674,9 +2844,14 @@ procedure TSearch.Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_
     tempBoard : TBoard;
 
     WDL_result, DTZ_result : LongInt;
-    TB_success, IsZeroingMove, InCheck, IsRepetition, UnscoredMove : boolean;
+    TB_success, IsZeroingMove, InCheck, IsRepetition, UnscoredMove, RootRepeated : boolean;
 
     key : UInt64;
+
+    OppMoves : TMoveArray;
+    OppMove : TMove;
+    OppCount, j : integer;
+    OppBoard : TBoard;
 
   begin
   TB_ResultFound := false;
@@ -2684,6 +2859,19 @@ procedure TSearch.Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_
 
   tempBoard := copyBoard_asm(Board);
   UnscoredMove := false;
+
+  RootRepeated := false;
+  i := HashCount - 2;
+  m := max(HashCount - Board.HalfCount, 0);
+  while i >= m do
+    begin
+    if Board.Hash = RepHashList[i] then
+      begin
+      RootRepeated := true;
+      break;
+      end;
+    i := i - 2;
+    end;
 
   for k := 1 to Moves[0] do
     begin
@@ -2738,7 +2926,39 @@ procedure TSearch.Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_
           if InCheck = true then
             DTZ_result := 1;
 
-    cnt50 := tempBoard.HalfCount;
+    if IsZeroingMove or (DTZ_result = 1) then     // zeroing move or mate: the 50-move counter no longer matters
+      cnt50 := 0
+     else
+      cnt50 := Board.HalfCount;
+
+    // avoid thrown won game bug:
+    if TB_success and (DTZ_result > 0) and not IsRepetition and not IsZeroingMove then
+      begin
+      OppCount := tempBoard.GetValidMoves(tempBoard.ToPlay, OppMoves, All);
+      for j := 1 to OppCount do
+        begin
+        OppMove := OppMoves[j] and $FFFFFF;
+        if (OppMove.CapturedPiece <> 0) or (OppMove.Piece = pawn) then
+          continue;
+        OppBoard := CopyBoard_asm(tempBoard);
+        OppBoard.MakeMove(OppMove);
+        i := HashCount + 2 - 4;
+        m := max(HashCount + 2 - OppBoard.HalfCount, 0);
+        trigger := 0;
+        while i >= m do
+          begin
+          if OppBoard.Hash = RepHashList[i] then
+            inc(trigger);
+          i := i - 2;
+          end;
+        if trigger >= 2 then
+          begin
+          IsRepetition := true;
+          break;
+          end;
+        end;
+      end;
+
 
     tempBoard.UndoMove(Move);
 
@@ -2755,7 +2975,7 @@ procedure TSearch.Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_
       begin
       if (DTZ_result + cnt50 <= 99) and not IsRepetition then   // win
         begin
-        if TB_NoSpareMaterial(Board) = true then
+        if RootRepeated or TB_NoSpareMaterial(Board) then
           score := TB_Win - DTZ_result
          else
           score := TB_Win;
@@ -2765,9 +2985,11 @@ procedure TSearch.Probe_TB(const Board : TBoard; var Moves : TMoveArray; var TB_
       end
      else if DTZ_result < 0 then
       begin
-      if (-DTZ_result + cnt50 < 100) then
+      if IsRepetition then
+        score := 0                                              // losing side claims the draw by repetition
+       else if (-DTZ_result + cnt50 < 100) then
         score := -TB_Win - DTZ_result                           // loss
-      else
+       else
         score := min(-1, -200 - DTZ_result + cnt50);            // blessed loss
       end
      else
@@ -2851,7 +3073,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
     Lock : TCriticalSection;
     workerCount, ThreadsPerDepth, index : integer;
     workers: TArray<ITask>;
-    ProgressMessage : AnsiString;
+    ProgressMessage : string;
     TB_FilesPath : AnsiString;
     sd : array[0..MaxSearchPly] of TUpdateRec;
     DepthToken, HighestDepth : integer;
@@ -2961,7 +3183,6 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
   if GameMoveList.Count > 0 then
     begin
     TempBoard := copyBoard(RepStartBoard);
-
     RepHashList[0] := TempBoard.Hash;
 
     for i := 1 to HashCount do
@@ -3004,9 +3225,6 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
       Search_Result.nodes := 1;
       Search_Result.time := 0;
 
-      while IsPondering and not stop do      // wait until ponderhit or stop
-        sleep(1);
-
       if DoProgressUpdates = true then
         if Assigned(FOnMessageOut) then
           FOnMessageOut('info string tablebase hit');
@@ -3016,15 +3234,6 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
       exit;
       end;
     end;
-
-  //  1. Start with AllValidMoves
-  //  2. if SearchMovesCount > 0 then filter AllValidMoves to include only ValidSearchMoves
-  //  3. If TB found then
-  //         if MultiPVCount > TB_filtered_moves_Count then
-  //           search (ValidSearchMoves)
-  //          else
-  //           search (TB_filtered_moves)
-  //  4. report min(searched moves, MultiPVCount)
 
   if TB_ResultFound then                              // keep track of TB_score
     begin
@@ -3053,8 +3262,6 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
     sd[i].SelDepth := 0;
     sd[i].FirstRootMoveSearched := false;
     end;
-
-  QueryPerformanceCounter(StartTick);
 
   if UseSoftTimeLimit then
     TickLimit := BudgetToTicks(min(TimeLimit, StartBudgetTime))
@@ -3114,7 +3321,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
           UpdateResult1 : boolean;
           Moves : TMoveArray;
           Projection : double;
-          WorkerMsg  : AnsiString;
+          WorkerMsg  : string;
           EmitMsg    : boolean;
 
         begin
@@ -3223,7 +3430,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
 
             Lock.Acquire;
               try
-              NodeCount :=  NodeCount + ThreadData1.NodeCount - ThreadData1.PrevCount;
+              AtomicIncrement(NodeCount, ThreadData1.NodeCount - ThreadData1.PrevCount);    // atomic : other threads add to NodeCount
               ThreadData1.PrevCount := ThreadData1.NodeCount;
 
               UpdateResult1 := false;
@@ -3242,7 +3449,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
                                   ((sd[SearchDepth1].BestScore >= MateScoreCutoff) and (score1 > BestScore));             // matescore, better than any previous score, so must update best
 
 
-              if not IsPondering and (sd[SearchDepth1].BestScore >= MateScoreCutoff) then
+              if not (IsPondering or IsInfinite) and (sd[SearchDepth1].BestScore >= MateScoreCutoff) then
                 if SearchDepth1 >= ScoreMaxValue - sd[SearchDepth1].BestScore then
                   begin
                   if stop = false then
@@ -3250,7 +3457,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
                   Stop := true;
                   end;
 
-              if not IsPondering and (sd[SearchDepth1].BestScore <= -MateScoreCutoff) then
+              if not (IsPondering or IsInfinite) and (sd[SearchDepth1].BestScore <= -MateScoreCutoff) then
                 if SearchDepth1 >= ScoreMaxValue + sd[SearchDepth1].BestScore then
                   begin
                   if stop = false then
@@ -3299,10 +3506,9 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
                         end;
                   end;
 
-                if (DoProgressUpdates = true) and not (stop or SupressProgressMessage) then
-
                 // supresss progress message when looping after DepthLimit reached when pondering
 
+                if (DoProgressUpdates = true) and not (stop or SupressProgressMessage) then
                   begin
                   ElapsedMilliseconds := GetElapsedMilliseconds;
 
@@ -3326,7 +3532,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
                        else
                         ProgressMessage := ProgressMessage + ' score cp ' + IntToStr(BestPV_array[i0, 1].score);
 
-                      ProgressMessage := ProgressMessage + ' nodes ' + IntToStr(NodeCount) + ' time ' + IntToStr(ElapsedMilliseconds) + ' pv ' + PVToStr(BestPV_array[i0], BestDepth) + ' string : thread #' + IntToStr(k+1);
+                      ProgressMessage := ProgressMessage + ' nodes ' + IntToStr(NodeCount) + ' time ' + IntToStr(ElapsedMilliseconds) + ' pv ' + string(PVToStr(BestPV_array[i0], BestDepth)) + ' string : thread #' + IntToStr(k+1);
                       end;
 
                   WorkerMsg := ProgressMessage;
@@ -3366,7 +3572,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
               if BestDepth = MaxDepth then
                 SupressProgressMessage := true;
 
-              if IsPondering = false then      //  don't stop for time if pondering
+              if not (IsPondering or IsInfinite) then      //  don't stop for time if pondering
                 begin
                 ElapsedTicks := GetElapsedTicks;
                 if ElapsedTicks > TickLimit  then
@@ -3389,7 +3595,7 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
               end;
 
             if EmitMsg and Assigned(FOnMessageOut) then
-              FOnMessageOut(WorkerMsg);
+              FOnMessageOut(AnsiString(WorkerMsg));
             end;
           except
             stop := true;
@@ -3402,6 +3608,9 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
         TTask.WaitForAny(workers);
       except        // insurance: workers already swallow their own exceptions
       end;
+
+    while (IsPondering or IsInfinite) and not Stop do  // workers reached MaxDepth while pondering: hold until ponderhit or stop
+      sleep(1);
 
     Stop := true;                      // signal other workers to stop
 
@@ -3455,7 +3664,6 @@ procedure TSearch.ABDADA_Search_MultiThread(const Board : TBoard; const GameMove
   finished:
 
   ConcludeSearch;
-
   end;
 
 
@@ -3468,7 +3676,7 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
     PV_array : T_PV_array;
     BestPV_array : T_PV_array;
 
-    ProgressMessage : AnsiString;
+    ProgressMessage : string;
     MultiPVstr : string;
     TB_FilesPath : AnsiString;
 
@@ -3585,7 +3793,6 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
   if GameMoveList.Count > 0 then
     begin
     TempBoard := copyBoard(RepStartBoard);
-
     RepHashList[0] := TempBoard.Hash;
 
     for i := 1 to HashCount do
@@ -3627,9 +3834,6 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
       Search_Result.nodes := 1;
       Search_Result.time := 0;
 
-      while IsPondering and not stop do      // wait until ponderhit or stop
-        sleep(1);
-
       if DoProgressUpdates = true then
         if Assigned(FOnMessageOut) then
           FOnMessageOut('info string tablebase hit');
@@ -3639,15 +3843,6 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
       exit;
       end;
     end;
-
-  //  1. Start with AllValidMoves
-  //  2. if SearchMovesCount > 0 then filter AllValidMoves to include only ValidSearchMoves
-  //  3. If TB found then
-  //         if MultiPVCount > TB_filtered_moves_Count then
-  //           search (ValidSearchMoves)
-  //          else
-  //           search (TB_filtered_moves)
-  //  4. report min(searched moves, MultiPVCount)
 
   if TB_ResultFound then                              // keep track of TB_score
     begin
@@ -3669,10 +3864,8 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
   for i := low(BestPV_array) to high(BestPV_array) do
     BestPV_array[i, 0] := 0;
 
-  QueryPerformanceCounter(StartTick);
-
   if UseSoftTimeLimit then
-    TickLimit := MillisecondsToTicks(StartBudgetTime)
+    TickLimit := MillisecondsToTicks(min(TimeLimit, StartBudgetTime))
    else
     TickLimit := MillisecondsToTicks(TimeLimit);
 
@@ -3741,7 +3934,7 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
             if UseSoftTimeLimit then
               begin
               AdjBudgetTime :=  min(TimeLimit, UInt64(round(StartBudgetTime * AspirationFactor)));
-              TickLimit := (AdjBudgetTime * TickFrequency) div 1000;
+              TickLimit := (AdjBudgetTime *  UInt64(TickFrequency)) div 1000;
               end;
 
             if score1 >= beta1 then     // had cutoff, so re-search widened window
@@ -3832,18 +4025,18 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
             AdjFactor := 1.0;
 
           AdjBudgetTime := min(TimeLimit, UInt64(round(StartBudgetTime * AdjFactor)));
-          TickLimit := (AdjBudgetTime * TickFrequency) div 1000;
+          TickLimit := (AdjBudgetTime * UInt64(TickFrequency)) div 1000;
           end;
 
         for i := 0 to BestPV_array[0, 0] do
           ThreadData1.RootPV[i] := BestPV_array[0, i];
         end;
 
-      if not IsPondering and (BestScore >= MateScoreCutoff) then
+      if not (IsPondering or IsInfinite) and (BestScore >= MateScoreCutoff) then
         if SearchDepth1 >= ScoreMaxValue - BestScore then
           Stop := true;
 
-      if not IsPondering and (BestScore <= -MateScoreCutoff) then
+      if not (IsPondering or IsInfinite) and (BestScore <= -MateScoreCutoff) then
         if SearchDepth1 >= ScoreMaxValue + BestScore then
           Stop := true;
 
@@ -3871,14 +4064,14 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
              else
               ProgressMessage := ProgressMessage + ' score cp ' + IntToStr(BestPV_array[i, 1].score);
 
-            ProgressMessage := ProgressMessage + ' nodes ' + IntToStr(NodeCount) + ' time ' + IntToStr(ElapsedMilliseconds) + ' pv ' + PVToStr(BestPV_array[i], BestDepth);
+            ProgressMessage := ProgressMessage + ' nodes ' + IntToStr(NodeCount) + ' time ' + IntToStr(ElapsedMilliseconds) + ' pv ' + string(PVToStr(BestPV_array[i], BestDepth));
             end;
 
         if Assigned(FOnMessageOut) then
-          FOnMessageOut(ProgressMessage);
+          FOnMessageOut(AnsiString(ProgressMessage));
         end;
 
-      if not IsPondering then     //  don't stop for time if pondering
+      if not (IsPondering or IsInfinite) then     //  don't stop for time if pondering
         begin
         ElapsedTicks := GetElapsedTicks;
         if ElapsedTicks > TickLimit then
@@ -3896,15 +4089,13 @@ procedure TSearch.ABDADA_Search_SingleThread(const Board : TBoard; const GameMov
 
       if SearchDepth1 > MaxDepth then
         SupressProgressMessage := true;
-
-      // if pondering then continue to loop even when depth limit is reached
-
-      if IsPondering and not Stop then
-        SearchDepth1 := min(SearchDepth1, MaxDepth);  // if IsPondering then must keep looping, even if DepthLimit is reasched until 'Ponderhit' or 'Stop'
       end;
     except
     Stop := true;   // fall through to finished: and emit best move so far
     end;
+
+  while (IsPondering or IsInfinite) and not Stop do    // depth limit reached while pondering: hold until ponderhit or stop
+    sleep(1);
 
   SearchTime_ms := GetElapsedMilliseconds;
 

@@ -33,16 +33,14 @@ const
   CurrentName = 'Yakka';
 
   {$IfDef DEBUG}
-  CurrentVersion = 'v1.6 debug';
+  CurrentVersion = 'v1.7 debug';
   {$ELSE}
-  CurrentVersion = 'v1.6';
+  CurrentVersion = 'v1.7';
   {$EndIf}
-  VersionDate =   '24 Sep 2026';
+  VersionDate =   '1 Dec 2026';
   Author = 'Christopher Crone';
 
   TransTableMaxValue = 256;
-
-  //   v1.5  net = 'NNUE 768→512x2→1 501451147c +50+ gen8 b6.net'
 
   type TTokenKind =
         (tok_Undefined,
@@ -317,7 +315,7 @@ procedure TLexer.GetNextToken;
   for i := 1 to len do
     begin
     Tag[i] := ord(Start[i-1]);
-    if (Tag[i] <= 90) and (Tag[i] >= 65) then   // converts to Lowercase
+    if (Tag[i] <= 90) and (Tag[i] >= 65) then    // converts to Lowercase
       Tag[i] := Tag[i] + 32;
     end;
 
@@ -326,11 +324,10 @@ procedure TLexer.GetNextToken;
   if len > 0 then
     begin
                                                                                 // perfect hash to obtain tokenkind directly
-    f1 := (Tag[1] - 96) xor len;
+    f1 := (Tag[1] - 96) xor len;                                                // first letter xor length
     if (f1 >= Low(Lookup1)) and (f1 <= High(Lookup1)) then
       begin
-                                                    // first letter xor length
-      f2 := Tag[min(len, 2)] - 96 + (Tag[max(len, 1)] - 96) shr 1 - 3;            // second letter and last letter
+      f2 := Tag[min(len, 2)] - 96 + (Tag[max(len, 1)] - 96) shr 1 - 3;          // second letter and last letter
       f3 :=  Lookup1[f1] + f2;
 
       if (f3 >= Low(Lookup2)) and (f3 <= High(Lookup2)) then
@@ -370,7 +367,7 @@ procedure TLexer.GetNextToken;
     exit;
     end;
 
-  Advance;               // unrecognised byte — consume it so callers can't spin
+  Advance;
   FTokenKind := tok_Undefined;
   FToken := '';
   end;
@@ -441,15 +438,13 @@ procedure WriteMessage(const msg : AnsiString);
   end;
 
 
-procedure DisplayID;      // response to 'uci'
+procedure DisplayID;
   var
     DisplayString : AnsiString;
 
   begin
   DisplayString := AnsiString('id name ' + CurrentName + ' ' + CurrentVersion) + #13#10;
   DisplayString := DisplayString + AnsiString('id author ' + Author) + #13#10;
-
-  DisplayString := DisplayString + AnsiString(' ') + #13#10;
 
   DisplayString := DisplayString + AnsiString('option name Threads type spin default 1 min 1 max ' + IntToStr(TThread.ProcessorCount)) + #13#10;
   DisplayString := DisplayString + AnsiString('option name Hash type spin default 64 min 1 max ' + IntToStr(TransTableMaxValue)) + #13#10;
@@ -461,7 +456,7 @@ procedure DisplayID;      // response to 'uci'
   DisplayString := DisplayString + AnsiString('option name OwnBook type check default false') + #13#10;
 
   if AVX512f_Supported = true then
-    DisplayString := DisplayString + AnsiString('AVX512 supported by the CPU') + #13#10;
+    DisplayString := DisplayString + AnsiString('info string AVX512 supported by the CPU') + #13#10;
 
   WriteMessage(DisplayString);
 
@@ -488,8 +483,6 @@ procedure Initialize_Engine(var PVS_Search : TSearch);
   if assigned(PVS_Search) = false then
     begin
     PVS_Search := TSearch.Create;
-
-    // set default values for Yakka
 
     PVS_Search.ThreadCount := 1;
     PVS_Search.UseOwnBook := false;
@@ -524,11 +517,11 @@ procedure CheckIsReady(var PVS_Search : TSearch);
     inc(WaitMs);
     end;
 
-  WriteMessage(AnsiString('readyok'));        // response to 'isready'
+  WriteMessage(AnsiString('readyok'));
   end;
 
 
-procedure New_Game(var Board : TBoard; var GameMoveList : TGameMoveList; var PVS_Search : TSearch);  // response to 'ucinewgame'
+procedure New_Game(var Board : TBoard; var GameMoveList : TGameMoveList; var PVS_Search : TSearch);
   begin
   if assigned(PVS_Search) = false then
     Initialize_Engine(PVS_Search);
@@ -558,8 +551,8 @@ procedure SetupPositionFromFen(var Board : TBoard; var GameMoveList : TGameMoveL
     S := S + Length(Fen);
     end;
 
-  ok := BoardFromFEN(Fen, Board);     // Includes a check to see if board initialized - and initializes the board if not.
-                                      // Initialization should already be done when uci command sent on engine startup.
+  ok := BoardFromFEN(Fen, Board);
+
   if ok then
     GameMoveList.Clear;
   end;
@@ -575,7 +568,6 @@ procedure SetupPositionFromStart(var Board : TBoard; var GameMoveList : TGameMov
 procedure SetupTestPosition(var Board : TBoard; var GameMoveList : TGameMoveList);
 
 // test > position fen 2r2rk1/1ppq2b1/1n6/1N1Ppp2/p7/Pn2BP2/1PQ1BP2/3RK2R w K - 0 23
-// TB_test  KBNvK  fen 8/2K5/8/8/k7/8/6N1/3B4 b - - 0 1
 
   begin
   Board.Reset;
@@ -605,7 +597,7 @@ function TryParseUCIMove(const Board : TBoard; var S : PAnsiChar; out Move : TMo
 
       rank := Ord(S^) - Ord('1');
       Inc(S);
-      cell := 8 * (7 - rank) + cell;          // a8=0 .. h1=63, matches existing 8*(7-Rank)+FileNo
+      cell := 8 * (7 - rank) + cell;
       result := true;
       end;
 
@@ -620,7 +612,7 @@ function TryParseUCIMove(const Board : TBoard; var S : PAnsiChar; out Move : TMo
     exit;
 
   Piece := Board.GetPiece_asm(fromCell);
-  if Piece = 0 then                              // no piece on the from-square
+  if Piece = 0 then
     exit;
 
   CapturedPiece := Board.GetPiece_asm(toCell);
@@ -634,16 +626,16 @@ function TryParseUCIMove(const Board : TBoard; var S : PAnsiChar; out Move : TMo
         'b', 'B' : PromotionPiece := 3;
         'n', 'N' : PromotionPiece := 2;
        else
-        exit;                                  // pawn to last rank must name a promotion piece
+        exit;
       end;
     Inc(S);
     end;
 
-  if not (S^ in [' ', #9, #13, #10, #0]) then     // trailing junk, e.g. 'e2e4x'
+  if not (S^ in [' ', #9, #13, #10, #0]) then
     exit;
 
   if (Piece = Pawn) and (toCell mod 8 <> fromCell mod 8) and (CapturedPiece = 0) then
-    CapturedPiece := Pawn;                    // en-passant
+    CapturedPiece := Pawn;
 
   Move := UInt64(fromCell) or (UInt64(toCell) shl 6) or (UInt64(Piece) shl 12) or (UInt64(CapturedPiece) shl 16) or (UInt64(PromotionPiece) shl 20);
   Move.SetHalfMoveCount(Board.HalfCount);
@@ -658,15 +650,16 @@ function TryParseUCIMove(const Board : TBoard; var S : PAnsiChar; out Move : TMo
 
 function MakeMoves(var Board : TBoard; var GameMoveList : TGameMoveList; S : PAnsiChar) : boolean;
   var
-    Work   : TBoard;
-    Parsed : array[0..1023] of TMove;
-    Count, i : integer;
-    Move   : TMove;
+    Work     : TBoard;
+    WorkList : TGameMoveList;
+    Move     : TMove;
+    Legal    : TMoveArray;
+    i, n     : integer;
+    Found    : boolean;
 
   begin
-  result := true;
   Work := Board;
-  Count := 0;
+  WorkList := GameMoveList;
 
   while not (S^ in [#13, #10, #0]) do
     begin
@@ -679,19 +672,25 @@ function MakeMoves(var Board : TBoard; var GameMoveList : TGameMoveList; S : PAn
     if not TryParseUCIMove(Work, S, Move) then
       Exit(false);
 
-    if Count > High(Parsed) then
+    n := Work.GetValidMoves(Work.ToPlay, Legal, All);
+    Found := false;
+    for i := 1 to n do
+      if (Legal[i] and $FFFFFF) = (Move and $FFFFFF) then
+        begin
+        Found := true;
+        break;
+        end;
+
+    if not Found then
       Exit(false);
 
-    Parsed[Count] := Move;
-    Inc(Count);
+    WorkList.AddMove(Move);       // stops recording at capacity; the board itself is never capped
     Work.MakeMove(Move);
     end;
 
-  for i := 0 to Count - 1 do
-    begin
-    GameMoveList.AddMove(Parsed[i]);
-    Board.MakeMove(Parsed[i]);
-    end;
+  Board := Work;                  // commit only if every move parsed
+  GameMoveList := WorkList;
+  result := true;
   end;
 
 
@@ -739,8 +738,8 @@ procedure HaltSearch(var PVS_Search : TSearch);
     inc(WaitMs, 2);
     end;
 
-  if not PVS_Search.Searching then    // search over, or none was running:
-    PVS_Search.Stop := false;         // don't leave Stop set for the next search
+  if not PVS_Search.Searching then
+    PVS_Search.Stop := false;
   end;
 
 
@@ -833,11 +832,6 @@ procedure DrawBoard(const Board : TBoard);
 
 function ConsoleEventProc(CtrlType: DWORD): BOOL;
   begin
-
-  // A signal that the system sends to all processes attached to a console when
-  // the user closes the console (either by clicking Close on the console
-  // window's window menu, or by clicking the End Task button command from Task Manager).
-
   result := false;
 
     case CtrlType of
@@ -898,9 +892,10 @@ procedure ExecuteProgram;
     TimeIncrementPerMove_White : UInt64;    // UCI:   winc <x> white time increment per move in msec if x>0
     TimeIncrementPerMove_Black : UInt64;    // UCI:   binc <x> black time increment per move in msec if x>0
     MovesToGo :  UInt64;                    // UCI:   movestogo <x> therre are x moves until the next time control if x>0 (only sent if x>0)
+    TimeParamsSeen : boolean;
 
     InputBuff: array[0..4095] of AnsiChar;
-    TempBuff: array[0..4095] of AnsiChar;
+    CmdLine : AnsiString;
     OutputBuff: array[0..4095] of AnsiChar;
 
     IntParam1, IntParam2, IntParam3 : integer;
@@ -909,6 +904,7 @@ procedure ExecuteProgram;
     QuitToExit : boolean;
     DisplayString : AnsiString;
     ok : boolean;
+    Command : TTokenKind;
 
   begin
   flag := SetConsoleCtrlHandler(@ConsoleEventProc, true);
@@ -949,6 +945,29 @@ procedure ExecuteProgram;
     QuitToExit := true;
     end;
 
+  if NetLoaded = false then
+    begin
+    if Net_LoadError <> '' then
+      DisplayString := DisplayString + AnsiString('Warning : ' + Net_LoadError) + #13#10
+     else
+      DisplayString := DisplayString + AnsiString('Warning : NNUE network missing from the resources, or the wrong size') + #13#10;
+    DisplayString := DisplayString + AnsiString('Yakka will not run correctly') + #13#10;
+    DisplayString := DisplayString + AnsiString(' ') + #13#10;
+    QuitToExit := true;
+    end;
+
+
+  if not MoE_Active and (Gate_Net.ExpertCount > 0) then
+    begin
+    DisplayString := DisplayString + AnsiString('Mismatch between the gate net and its experts') + #13#10;
+    DisplayString := DisplayString + AnsiString('Mixture of experts : ' + MoE_Status) + #13#10;
+    QuitToExit := true;
+    end;
+
+  // else
+  //  DisplayString := DisplayString + AnsiString('Mixture of experts : ' + MoE_Status) + #13#10;
+
+
   if QuitToExit = true then
     begin
     DisplayString := DisplayString + AnsiString('type ''quit'' to exit') + #13#10 ;
@@ -957,16 +976,6 @@ procedure ExecuteProgram;
 
   WriteMessage(DisplayString);
 
-  {if AVX2_Supported = true then
-    WriteLn(output, AnsiString('AVX2 supported by the CPU'))
-   else
-    WriteLn(output, AnsiString('AVX2 not supported by the CPU'));
-
-  if AVX512f_Supported = true then
-    begin
-    WriteLn(output, AnsiString('AVX512 supported by the CPU'));
-    end; }
-
   if QuitToExit = false then
     begin
       try
@@ -974,22 +983,21 @@ procedure ExecuteProgram;
 
       while not Quit do
         begin
-        if EOF(Input) then     // stdin closed without 'quit' → leave, don't spin
+        if EOF(Input) then
           Break;
 
-        ReadLn(Input, TempBuff);
+        ReadLn(Input, CmdLine);
+        Lexer.Initialize(PAnsiChar(CmdLine));
 
-        Lexer.Initialize(PAnsiChar(@TempBuff));
         Lexer.GetNextToken;
 
-        if not Assigned(PVS_Search) then      // every handler can now assume it exists
+        if not Assigned(PVS_Search) then
           Initialize_Engine(PVS_Search);
-
-        // A running search owns the engine. Per the UCI protocol the GUI must send 'stop'
-        // (or 'ponderhit') and wait for 'bestmove' before anything else — ignore the rest.
 
         if PVS_Search.Searching and not (Lexer.FTokenKind in [tok_stop, tok_ponderhit, tok_isready, tok_quit]) then
           continue;
+
+        Command := Lexer.FTokenKind;
 
           try
             case
@@ -1009,7 +1017,8 @@ procedure ExecuteProgram;
                              if Lexer.FTokenKind = tok_fen then
                                begin
                                SetUpPositionFromFen(Board, GameMoveList, Lexer.FCurChar, ok);
-                               PVS_Search.RepStartBoard := CopyBoard(Board);
+                               if ok then
+                                 PVS_Search.RepStartBoard := CopyBoard(Board);
                                end
                               else if Lexer.FTokenKind = tok_startpos then
                                begin
@@ -1050,6 +1059,14 @@ procedure ExecuteProgram;
 
                         PVS_Search.SearchMoveList[0] := 0;
                         PVS_Search.IsPondering := false;
+                        PVS_Search.IsInfinite := false;
+
+                        TimeRemaining_White := 0;
+                        TimeRemaining_Black := 0;
+                        TimeIncrementPerMove_White := 0;
+                        TimeIncrementPerMove_Black := 0;
+                        MovesToGo := 0;
+                        TimeParamsSeen := false;
 
                           repeat
                           Lexer.GetNextToken;
@@ -1073,7 +1090,13 @@ procedure ExecuteProgram;
                             end;
 
                           if Lexer.FTokenKind = tok_mate then
-                            WriteMessage(AnsiString('mate'));              // Not yet implemented
+                            begin
+                            Lexer.GetNextToken;
+                            if Lexer.FTokenKind = tok_number then
+                              PVS_Search.DepthLimit := 2 * ParseClamped(Lexer.fToken, 1, MaxSearchPly div 2, MaxSearchPly div 2)
+                             else
+                              WriteMessage(AnsiString('info string unknown Mate'));
+                            end;
 
                           if Lexer.FTokenKind = tok_movetime then
                             begin
@@ -1093,44 +1116,29 @@ procedure ExecuteProgram;
                             PVS_Search.UseSoftTimeLimit := false;
                             PVS_Search.TickCarryover := 0;
                             PVS_Search.NodeLimit := NodeLimit_Max;
+                            PVS_Search.IsInfinite := true;
                             end;
 
                           if Lexer.FTokenKind = tok_ponder then
                             PVS_Search.IsPondering := true;
 
                           if Lexer.FTokenKind in [tok_wtime, tok_btime, tok_winc, tok_binc, tok_movestogo] then
-                            begin
-                            TimeRemaining_White := 0;
-                            TimeRemaining_Black := 0;
-                            TimeIncrementPerMove_White := 0;
-                            TimeIncrementPerMove_Black := 0;
-
-                            MovesToGo := 0;
-
-                              repeat
-                              tempToken := Lexer.FTokenKind;
-                              Lexer.GetNextToken;
-                              if Lexer.FTokenKind = tok_number then
-                                begin
-                                  case tempToken of
-                                  tok_wtime     : TimeRemaining_White := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
-                                  tok_btime     : TimeRemaining_Black := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
-                                  tok_winc      : TimeIncrementPerMove_White := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
-                                  tok_binc      : TimeIncrementPerMove_Black := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
-                                  tok_movesToGo : begin
-                                                  MovesToGo := ParseClamped(Lexer.fToken, 0, 1024, 0);
-                                                  if MovesToGo > 0 then
-                                                    PVS_Search.TickCarryover := 0;
-                                                  end;
-                                  end;
-
-                                Lexer.GetNextToken;
-                                end;
-
-                              until Lexer.FTokenKind in [tok_EOL, tok_searchmoves];
-
-                            PVS_Search.UseSoftTimeLimit := true;
-                            PVS_Search.AllocateTimeForSearch(MovesToGo, TimeRemaining_White, TimeIncrementPerMove_White, TimeRemaining_Black, TimeIncrementPerMove_Black, Board);
+                            begin                                   //  one clock parameter per pass, so ponder, depth ... may follow
+                            tempToken := Lexer.FTokenKind;
+                            TimeParamsSeen := true;
+                            Lexer.GetNextToken;
+                            if Lexer.FTokenKind = tok_number then
+                              case tempToken of
+                              tok_wtime     : TimeRemaining_White := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
+                              tok_btime     : TimeRemaining_Black := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
+                              tok_winc      : TimeIncrementPerMove_White := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
+                              tok_binc      : TimeIncrementPerMove_Black := ParseClamped(Lexer.fToken, 0, TimeLimit_Max, 0);
+                              tok_movesToGo : begin
+                                              MovesToGo := ParseClamped(Lexer.fToken, 0, 1024, 0);
+                                              if MovesToGo > 0 then
+                                                PVS_Search.TickCarryover := 0;
+                                              end;
+                              end;
                             end;
 
                           if Lexer.FTokenKind = tok_searchmoves then
@@ -1141,11 +1149,14 @@ procedure ExecuteProgram;
 
                           until Lexer.FTokenKind = tok_EOL;
 
+                        if TimeParamsSeen then
+                          begin
+                          PVS_Search.UseSoftTimeLimit := true;
+                          PVS_Search.AllocateTimeForSearch(MovesToGo, TimeRemaining_White, TimeIncrementPerMove_White, TimeRemaining_Black, TimeIncrementPerMove_Black, Board);
+                          end;
+
                         if Lexer.FTokenKind = tok_EOL then
                           PVS_Search.StartInBackGround(SearchBoard, GameMoveList);
-
-                        //if Lexer.FTokenKind = tok_Undefined then
-                        //  WriteMessage(AnsiString('info string Unknown command'));
                         end;
 
               tok_draw : DrawBoard(Board);
@@ -1189,7 +1200,7 @@ procedure ExecuteProgram;
                                     end;
                                   end
 
-                                else if Lexer.FTokenKind = tok_OwnBook then              // option name OwnBook type check default true
+                                else if Lexer.FTokenKind = tok_OwnBook then         // option name OwnBook type check default true
                                   begin
                                   Lexer.GetNextToken;
                                   if Lexer.FTokenKind = tok_value then
@@ -1205,7 +1216,7 @@ procedure ExecuteProgram;
                                     end;
                                   end
 
-                                else if Lexer.FTokenKind = tok_Ponder then              // option name Ponder type check default false
+                                else if Lexer.FTokenKind = tok_Ponder then          // option name Ponder type check default false
                                   begin
                                   Lexer.GetNextToken;
                                   if Lexer.FTokenKind = tok_value then
@@ -1218,7 +1229,7 @@ procedure ExecuteProgram;
                                     end;
                                   end
 
-                                else if Lexer.FTokenKind = tok_MultiPV then              // option name MultiPV type check default false
+                                else if Lexer.FTokenKind = tok_MultiPV then         // option name MultiPV type check default false
                                   begin
                                   Lexer.GetNextToken;
                                   if Lexer.FTokenKind = tok_value then
@@ -1229,7 +1240,7 @@ procedure ExecuteProgram;
                                     end;
                                   end
 
-                                else if Lexer.FTokenKind = tok_SyzygyPath then           // option name SyzygyPath type string default ''
+                                else if Lexer.FTokenKind = tok_SyzygyPath then      // option name SyzygyPath type string default ''
                                   begin
                                   Lexer.GetNextToken;
                                   if Lexer.FTokenKind = tok_value then
@@ -1294,7 +1305,10 @@ procedure ExecuteProgram;
             end;
           except
             on E: Exception do
-              {WriteMessage(AnsiString('info string command error: ' + E.Message))};
+              begin
+              if (Command = tok_go) and not PVS_Search.Searching then
+                WriteMessage(AnsiString('bestmove 0000'));
+              end;
           end;
         end;
 
@@ -1312,9 +1326,9 @@ procedure ExecuteProgram;
 
     while (not Quit) and (not EOF(Input)) do
       begin
-      ReadLn(Input, TempBuff);
+      ReadLn(Input, CmdLine);
+      Lexer.Initialize(PAnsiChar(CmdLine));
 
-      Lexer.Initialize(PAnsiChar(@TempBuff));
       Lexer.GetNextToken;
 
       if Lexer.FTokenKind = tok_quit then
@@ -1329,9 +1343,9 @@ finalization
   OutputLock.Free;
 
 //  UCI Interface
-
+//
 //  GUI To Engine:
-
+//
 //        uci	                                       Display engine name and author name
 //        isready	                                   Respond readyok
 //        setoption	                                 Set engine option
@@ -1341,26 +1355,26 @@ finalization
 //        go wtime btime winc binc movestogo	       Determine think time, search, return best move
 //        go depth nodes mate movetime infinite      Search to a specific depth (ply), node count, mate in x moves,
 //                                                     for a specific duration, or until stopped via stop or quit command
-
+//
 //        go searchmoves	                           Search only specified moves
 //        go ponder	                                 Pondering (thinking on opponent’s time)
 //        stop	                                     Stop searching, return best move
 //        ponderhit	                                 Pondering (thinking on opponent’s time)
 //        uci_engineabout                            Display engine name, author name, and engine description
 //        quit	                                     Exit program
-
-
+//
+//
 //  Engine To GUI:
-
+//
 //        id name / author	                         Display engine name and author name
 //        uciok	                                     Ready to receive commands
 //        readyok	                                   Ready to receive position
 //        bestmove	                                 Return best move
 //        ponder	                                   Return opponents apparent best move
-
+//
 //        copyprotection	                           not implemented, Yakka is not copy-protected
 //        registration	                             not implemented, Yakka does not require registration
-
+//
 //        info                                       Update each depth
 //             multipv
 //             depth  / {seldepth}                   "seldepth" is the furthest it has looked ahead in any variation
@@ -1371,11 +1385,11 @@ finalization
 //             time
 //             wdl                                   not yet supported
 //             pv
-
-
+//
+//
 //        info string                                Display information
-
-
+//
+//
 //  Options:
 //
 //        option name Threads type spin default 1 min 1 max 16
@@ -1385,7 +1399,7 @@ finalization
 //
 //        option name Hash type spin default 64 min 1 max 256
 //
-//                  >   Sets the size of the hash table in MB. It is recommended to set Hash after setting Threads.
+//                  >   Sets the size of the hash table in MB.
 //
 //        option name Clear Hash type button
 //
@@ -1403,7 +1417,6 @@ finalization
 //        option name MultiPV type spin default 1 min 1 max 32
 //
 //                  >   Output the N best lines (PVs) when searching. Leave at 1 for the best performance.
-//                  >   ToDo, currrently not supported
 //
 //        option name UCI_ShowWDL type check default false   :    Not yet implemented
 //
@@ -1417,8 +1430,6 @@ finalization
 //                  >   e.g. the folder(s) containing the .rtbw and .rtbz files.
 //                  >   Multiple paths can be separated with semicolons on Windows.
 //
-
-
 
 
 end.
